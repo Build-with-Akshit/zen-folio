@@ -48,3 +48,4 @@ jobs:
           git add github-stats.json
           git commit -m "chore: sync github-stats.json"
           git push --force origin stats
+
