@@ -1,0 +1,44 @@
+{
+  "name": "@zen-folio/akshit",
+  "version": "1.0.0",
+  "description": "Interactive terminal portfolio of Akshit",
+  "type": "module",
+  "bin": {
+    "akshit": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "start": "node dist/cli.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "portfolio",
+    "tui",
+    "cli",
+    "akshit",
+    "zen-folio"
+  ],
+  "author": "Akshit",
+  "license": "MIT",
+  "dependencies": {
+    "ink": "^5.2.1",
+    "open": "^10.1.0",
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^18.3.12",
+    "tsup": "^8.4.0",
+    "typescript": "^5.7.2"
+  }
+}

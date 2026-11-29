@@ -1,0 +1,162 @@
+import React from 'react';
+import { render, type Instance } from 'ink';
+import { App } from './App.js';
+import type { CliOptions } from './types.js';
+
+declare const __CLI_VERSION__: string | undefined;
+
+const VERSION = typeof __CLI_VERSION__ !== 'undefined' ? __CLI_VERSION__ : '1.0.0';
+
+const ENTER_ALT_SCREEN = '\x1b[?1049h';
+const EXIT_ALT_SCREEN = '\x1b[?1049l';
+const HIDE_CURSOR = '\x1b[?25l';
+const SHOW_CURSOR = '\x1b[?25h';
+const CLEAR_HOME = '\x1b[2J\x1b[H';
+
+type ParseResult =
+  | { action: 'run'; options: CliOptions }
+  | { action: 'help' }
+  | { action: 'version' }
+  | { action: 'error'; message: string };
+
+function parseArgs(argv: string[]): ParseResult {
+  const options: CliOptions = {
+    theme: 'cyber-zen',
+    skipBoot: false,
+  };
+
+  for (const arg of argv) {
+    switch (arg) {
+      case '--help':
+      case '-h':
+        return { action: 'help' };
+      case '--version':
+      case '-v':
+        return { action: 'version' };
+      case '--cyber-zen':
+        options.theme = 'cyber-zen';
+        break;
+      case '--matrix':
+        options.theme = 'matrix';
+        break;
+      case '--breach':
+        options.theme = 'breach';
+        break;
+      case '--no-boot':
+        options.skipBoot = true;
+        break;
+      default:
+        return { action: 'error', message: `Unknown option: ${arg}` };
+    }
+  }
+
+  return { action: 'run', options };
+}
+
+function printHelp(): void {
+  process.stdout.write(
+    [
+      '@zen-folio/akshit - Interactive terminal portfolio of Akshit',
+      '',
+      'Usage: npx @zen-folio/akshit [options]',
+      '',
+      'Options:',
+      '  --cyber-zen   Use Cyber-Zen theme (default)',
+      '  --matrix      Use Matrix green theme',
+      '  --breach      Use Breach red-team theme',
+      '  --no-boot     Skip startup boot sequence',
+      '  -v, --version Print package version',
+      '  -h, --help    Show this help message',
+      '',
+    ].join('\n')
+  );
+}
+
+let enteredAltScreen = false;
+let terminalRestored = false;
+let appInstance: Instance | undefined;
+
+function restoreTerminal(): void {
+  if (!enteredAltScreen || terminalRestored) return;
+  terminalRestored = true;
+
+  if (process.stdin.isTTY && process.stdin.isRaw) {
+    try {
+      process.stdin.setRawMode(false);
+    } catch {
+      // Stdin may already be closed during process teardown.
+    }
+  }
+
+  process.stdout.write(SHOW_CURSOR + EXIT_ALT_SCREEN);
+}
+
+function handleExitSignal(): void {
+  appInstance?.unmount();
+  restoreTerminal();
+  process.exit(0);
+}
+
+async function main(): Promise<void> {
+  const parsed = parseArgs(process.argv.slice(2));
+
+  if (parsed.action === 'help') {
+    printHelp();
+    return;
+  }
+
+  if (parsed.action === 'version') {
+    process.stdout.write(`${VERSION}\n`);
+    return;
+  }
+
+  if (parsed.action === 'error') {
+    process.stderr.write(`${parsed.message}\nRun with --help for available options.\n`);
+    process.exitCode = 1;
+    return;
+  }
+
+  if (!process.stdout.isTTY || !process.stdin.isTTY) {
+    process.stdout.write(
+      [
+        '@zen-folio/akshit requires an interactive terminal (TTY).',
+        'Run this command directly in Windows Terminal, PowerShell, bash, or zsh.',
+        '',
+      ].join('\n')
+    );
+    return;
+  }
+
+  process.on('SIGINT', handleExitSignal);
+  process.on('SIGTERM', handleExitSignal);
+  process.on('exit', restoreTerminal);
+
+  process.on('uncaughtException', (err) => {
+    appInstance?.unmount();
+    restoreTerminal();
+    console.error(err);
+    process.exit(1);
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    appInstance?.unmount();
+    restoreTerminal();
+    console.error(reason);
+    process.exit(1);
+  });
+
+  enteredAltScreen = true;
+  process.stdout.write(ENTER_ALT_SCREEN + HIDE_CURSOR + CLEAR_HOME);
+
+  try {
+    appInstance = render(
+      <App initialTheme={parsed.options.theme} skipBoot={parsed.options.skipBoot} />,
+      { exitOnCtrlC: true }
+    );
+    await appInstance.waitUntilExit();
+  } finally {
+    restoreTerminal();
+  }
+}
+
+void main();
