@@ -1,51 +1,28 @@
 import React, { useEffect, useState } from 'react';
 import { Box, Text, useApp, useInput, useStdout } from 'ink';
+import { AchievementsView } from './components/AchievementsView.js';
+import { BootScreen, type RemoteSyncStatus } from './components/BootScreen.js';
+import { GitHubView } from './components/GitHubView.js';
+import { HomeView } from './components/HomeView.js';
+import { ProjectsView } from './components/ProjectsView.js';
+import { ShellView } from './components/ShellView.js';
+import { SkillsView } from './components/SkillsView.js';
+import { PROFILE } from './data/profile.js';
+import { fetchRemoteProfile } from './remote.js';
 import { getNextThemeId, getTheme } from './themes.js';
-import type { Theme, ThemeId } from './types.js';
+import type { ProfileData, ThemeId } from './types.js';
 
 const MIN_COLS = 80;
 const MIN_ROWS = 22;
 
 const TABS = [
-  {
-    id: 'home',
-    label: '[1] Home',
-    title: 'SYSTEM INFO // HOME',
-    summary: 'Neofetch profile, specs, and identity overview.',
-  },
-  {
-    id: 'skills',
-    label: '[2] Skills',
-    title: 'SYSTEM CAPABILITIES // LOADED MODULES',
-    summary: 'Kernel-style capability matrix without arbitrary percentages.',
-  },
-  {
-    id: 'projects',
-    label: '[3] Projects',
-    title: 'PROJECTS // MASTER-DETAIL EXPLORER',
-    summary: 'DropThing, GitHub Profile APIs, and IP Map Counter.',
-  },
-  {
-    id: 'achievements',
-    label: '[4] Milestones',
-    title: 'MILESTONES // TIMELINE',
-    summary: 'Verified competitions, certifications, and workshops.',
-  },
-  {
-    id: 'github',
-    label: '[5] GitHub',
-    title: 'GITHUB // LIVE TELEMETRY',
-    summary: 'Live profile and repository metrics for @Build-with-Akshit.',
-  },
-  {
-    id: 'shell',
-    label: '[6] Shell',
-    title: 'INTERACTIVE MINI-SHELL',
-    summary: 'Press [Enter] or [/] to enter shell input mode; [Esc] returns to navigation.',
-  },
+  { id: 'home', label: '[1] Home' },
+  { id: 'skills', label: '[2] Skills' },
+  { id: 'projects', label: '[3] Projects' },
+  { id: 'achievements', label: '[4] Milestones' },
+  { id: 'github', label: '[5] GitHub' },
+  { id: 'shell', label: '[6] Shell' },
 ] as const;
-
-type TabConfig = (typeof TABS)[number];
 
 interface AppProps {
   initialTheme?: ThemeId;
@@ -59,63 +36,36 @@ function getTerminalSize(stdout: NodeJS.WriteStream): { cols: number; rows: numb
   };
 }
 
-interface ViewportPlaceholderProps {
-  tab: TabConfig;
-  theme: Theme;
-  shellLocked: boolean;
+function skillsNeedScroll(
+  profile: ProfileData,
+  viewportWidth: number,
+  viewportHeight: number
+): boolean {
+  if (viewportWidth >= 96 && viewportHeight >= 20) return false;
+  const totalLines =
+    profile.skills.reduce((sum, g) => sum + 1 + g.items.length, 0) +
+    Math.max(0, profile.skills.length - 1);
+  const windowSize = Math.max(4, viewportHeight - 2);
+  return totalLines > windowSize;
 }
 
-const ViewportPlaceholder: React.FC<ViewportPlaceholderProps> = ({
-  tab,
-  theme,
-  shellLocked,
+function achievementsNeedScroll(profile: ProfileData, viewportHeight: number): boolean {
+  const showDetails = viewportHeight >= profile.achievements.length * 2 + 3;
+  if (showDetails) return false;
+  const availableRows = Math.max(4, viewportHeight - 2);
+  return profile.achievements.length > availableRows;
+}
+
+export const App: React.FC<AppProps> = ({
+  initialTheme = 'cyber-zen',
+  skipBoot = false,
 }) => {
-  return (
-    <Box flexDirection="column" gap={1}>
-      <Text color={theme.primary} bold>
-        {tab.title}
-      </Text>
-      <Text color={theme.text}>{tab.summary}</Text>
-
-      {tab.id === 'home' && (
-        <Box
-          borderStyle="round"
-          borderColor={theme.muted}
-          paddingX={1}
-          flexDirection="column"
-        >
-          <Text color={theme.success}>● delhi, in │ msit-cse │ tty: @zen-folio/akshit</Text>
-          <Text color={theme.muted}>
-            Shell UI ready. Content views will be wired in the next stage.
-          </Text>
-        </Box>
-      )}
-
-      {tab.id === 'shell' && (
-        <Box
-          borderStyle="single"
-          borderColor={shellLocked ? theme.accent : theme.muted}
-          paddingX={1}
-          flexDirection="column"
-        >
-          <Text color={shellLocked ? theme.accent : theme.secondary} bold>
-            {shellLocked ? 'Shell input lock active (global keys disabled)' : 'Navigation mode'}
-          </Text>
-          <Text color={theme.muted}>
-            {shellLocked
-              ? 'Press [Esc] to unlock global navigation shortcuts.'
-              : 'Press [Enter] or [/] to test MODE: SHELL lock.'}
-          </Text>
-        </Box>
-      )}
-    </Box>
-  );
-};
-
-export const App: React.FC<AppProps> = ({ initialTheme = 'cyber-zen' }) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
 
+  const [booting, setBooting] = useState(!skipBoot);
+  const [profile, setProfile] = useState<ProfileData>(PROFILE);
+  const [remoteStatus, setRemoteStatus] = useState<RemoteSyncStatus>('syncing');
   const [themeId, setThemeId] = useState<ThemeId>(initialTheme);
   const [activeTab, setActiveTab] = useState(0);
   const [shellLocked, setShellLocked] = useState(false);
@@ -123,6 +73,22 @@ export const App: React.FC<AppProps> = ({ initialTheme = 'cyber-zen' }) => {
 
   const theme = getTheme(themeId);
   const tooSmall = dims.cols < MIN_COLS || dims.rows < MIN_ROWS;
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchRemoteProfile(PROFILE).then((merged) => {
+      if (cancelled) return;
+      if (merged) {
+        setProfile(merged);
+        setRemoteStatus('synced');
+      } else {
+        setRemoteStatus('bundled');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const onResize = () => {
@@ -137,6 +103,21 @@ export const App: React.FC<AppProps> = ({ initialTheme = 'cyber-zen' }) => {
     };
   }, [stdout]);
 
+  const switchTheme = (target?: ThemeId): ThemeId => {
+    const next = target ?? getNextThemeId(themeId);
+    setThemeId(next);
+    return next;
+  };
+
+  const verticalPad = dims.rows >= 28 ? 1 : 0;
+  const viewportWidth = dims.cols - 28;
+  const viewportHeight = dims.rows - 11 - verticalPad * 2;
+
+  const viewOwnsVerticalKeys =
+    activeTab === 2 ||
+    (activeTab === 1 && skillsNeedScroll(profile, viewportWidth, viewportHeight)) ||
+    (activeTab === 3 && achievementsNeedScroll(profile, viewportHeight));
+
   useInput(
     (input, key) => {
       if (input === 'q' || (key.ctrl && input === 'c')) {
@@ -144,12 +125,12 @@ export const App: React.FC<AppProps> = ({ initialTheme = 'cyber-zen' }) => {
         return;
       }
 
-      if (tooSmall) {
+      if (tooSmall || booting) {
         return;
       }
 
       if (input === 't') {
-        setThemeId((prev) => getNextThemeId(prev));
+        switchTheme();
         return;
       }
 
@@ -169,30 +150,32 @@ export const App: React.FC<AppProps> = ({ initialTheme = 'cyber-zen' }) => {
         return;
       }
 
-      if (key.tab || key.rightArrow || key.downArrow || input === 'j') {
+      if (key.tab || key.rightArrow) {
         setActiveTab((prev) => (prev + 1) % TABS.length);
         return;
       }
 
-      if (key.leftArrow || key.upArrow || input === 'k') {
+      if (key.leftArrow) {
         setActiveTab((prev) => (prev - 1 + TABS.length) % TABS.length);
         return;
+      }
+
+      if (!viewOwnsVerticalKeys) {
+        if (key.downArrow || input === 'j') {
+          setActiveTab((prev) => (prev + 1) % TABS.length);
+          return;
+        }
+        if (key.upArrow || input === 'k') {
+          setActiveTab((prev) => (prev - 1 + TABS.length) % TABS.length);
+          return;
+        }
       }
 
       if (input >= '1' && input <= '6') {
         setActiveTab(Number(input) - 1);
       }
     },
-    { isActive: tooSmall || !shellLocked }
-  );
-
-  useInput(
-    (_input, key) => {
-      if (key.escape) {
-        setShellLocked(false);
-      }
-    },
-    { isActive: !tooSmall && shellLocked }
+    { isActive: tooSmall || (!booting && !shellLocked) }
   );
 
   if (tooSmall) {
@@ -209,7 +192,17 @@ export const App: React.FC<AppProps> = ({ initialTheme = 'cyber-zen' }) => {
     );
   }
 
-  const currentTab = TABS[activeTab] ?? TABS[0];
+  if (booting) {
+    return (
+      <BootScreen
+        theme={theme}
+        remoteStatus={remoteStatus}
+        onComplete={() => setBooting(false)}
+      />
+    );
+  }
+
+  const interactiveView = !booting && !tooSmall && !shellLocked;
 
   return (
     <Box flexDirection="column" height={dims.rows - 1} paddingX={1}>
@@ -233,7 +226,7 @@ export const App: React.FC<AppProps> = ({ initialTheme = 'cyber-zen' }) => {
         </Box>
         <Box flexShrink={0}>
           <Text color={theme.muted} wrap="truncate-end">
-            $ cat /dev/urandom | akshit --strip-friction &gt; working-tools
+            $ {profile.role}
           </Text>
         </Box>
       </Box>
@@ -271,10 +264,62 @@ export const App: React.FC<AppProps> = ({ initialTheme = 'cyber-zen' }) => {
           borderStyle="round"
           borderColor={shellLocked ? theme.accent : theme.border}
           paddingX={1}
-          paddingY={1}
+          paddingY={verticalPad}
           flexDirection="column"
         >
-          <ViewportPlaceholder tab={currentTab} theme={theme} shellLocked={shellLocked} />
+          {activeTab === 0 && (
+            <HomeView
+              profile={profile}
+              theme={theme}
+              viewportWidth={viewportWidth}
+              viewportHeight={viewportHeight}
+              remoteSynced={remoteStatus === 'synced'}
+            />
+          )}
+          {activeTab === 1 && (
+            <SkillsView
+              profile={profile}
+              theme={theme}
+              viewportWidth={viewportWidth}
+              viewportHeight={viewportHeight}
+              isActive={interactiveView}
+            />
+          )}
+          {activeTab === 2 && (
+            <ProjectsView
+              profile={profile}
+              theme={theme}
+              viewportWidth={viewportWidth}
+              viewportHeight={viewportHeight}
+              isActive={interactiveView}
+            />
+          )}
+          {activeTab === 3 && (
+            <AchievementsView
+              profile={profile}
+              theme={theme}
+              viewportHeight={viewportHeight}
+              isActive={interactiveView}
+            />
+          )}
+          {activeTab === 4 && (
+            <GitHubView
+              profile={profile}
+              theme={theme}
+              viewportHeight={viewportHeight}
+              isActive={interactiveView}
+            />
+          )}
+          {activeTab === 5 && (
+            <ShellView
+              profile={profile}
+              theme={theme}
+              viewportHeight={viewportHeight}
+              shellLocked={shellLocked}
+              onSwitchTheme={switchTheme}
+              onExitShellMode={() => setShellLocked(false)}
+            />
+          )}
         </Box>
       </Box>
 
