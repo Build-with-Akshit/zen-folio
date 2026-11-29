@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { fetchRemoteGitHubStats, safeOpenUrl } from '../remote.js';
-import type { GitHubRepoSummary, ProfileData, Theme } from '../types.js';
+import type { GitHubRepoSummary, ProfileData, RemoteDataSource, Theme } from '../types.js';
 
 interface GitHubDisplayStats {
   publicRepos: number;
@@ -9,6 +9,7 @@ interface GitHubDisplayStats {
   following: number;
   repos: GitHubRepoSummary[];
   updatedAtLabel: string;
+  source: RemoteDataSource;
 }
 
 type FetchState =
@@ -68,29 +69,30 @@ export const GitHubView: React.FC<GitHubViewProps> = ({
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
+    const timeout = setTimeout(() => controller.abort(), 5500);
     let cancelled = false;
 
     async function load(): Promise<void> {
-      const snap = await fetchRemoteGitHubStats(
+      const result = await fetchRemoteGitHubStats(
         profile.githubUsername,
         undefined,
-        3000,
+        5000,
         controller.signal
       );
 
       if (cancelled) return;
-      if (!snap) {
+      if (!result) {
         setState({ status: 'unavailable' });
         return;
       }
 
       const displayStats: GitHubDisplayStats = {
-        publicRepos: snap.publicRepos,
-        followers: snap.followers,
-        following: snap.following,
-        repos: snap.repos,
-        updatedAtLabel: formatSnapshotTime(snap.updatedAt),
+        publicRepos: result.data.publicRepos,
+        followers: result.data.followers,
+        following: result.data.following,
+        repos: result.data.repos,
+        updatedAtLabel: formatSnapshotTime(result.data.updatedAt),
+        source: result.source,
       };
       sessionCache.set(profile.githubUsername, {
         stats: displayStats,
@@ -130,7 +132,7 @@ export const GitHubView: React.FC<GitHubViewProps> = ({
         <Text color={theme.primary} bold>
           GITHUB // TELEMETRY (@{profile.githubUsername})
         </Text>
-        <Text color={theme.accent}>Fetching GitHub stats snapshot...</Text>
+        <Text color={theme.accent}>Loading GitHub stats snapshot...</Text>
       </Box>
     );
   }
@@ -193,7 +195,7 @@ export const GitHubView: React.FC<GitHubViewProps> = ({
           <Text color={theme.secondary} bold>
             Recent Repositories:
           </Text>
-          <Text color={theme.muted}>snapshot • {data.updatedAtLabel}</Text>
+          <Text color={theme.muted}>source: {data.source} • {data.updatedAtLabel}</Text>
         </Box>
         {data.repos.slice(0, 4).map((repo) => (
           <Text key={repo.name} color={theme.text}>

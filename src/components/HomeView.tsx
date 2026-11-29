@@ -1,5 +1,6 @@
 import React from 'react';
 import { Box, Text } from 'ink';
+import type { RemoteSyncStatus } from './BootScreen.js';
 import type { ProfileData, Theme } from '../types.js';
 
 export const AKSHIT_ASCII = [
@@ -15,7 +16,14 @@ interface HomeViewProps {
   theme: Theme;
   viewportWidth: number;
   viewportHeight: number;
-  remoteSynced: boolean;
+  remoteStatus: RemoteSyncStatus;
+}
+
+function formatDateTag(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return ` • ${d.toISOString().slice(0, 10)}`;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -23,7 +31,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   theme,
   viewportWidth,
   viewportHeight,
-  remoteSynced,
+  remoteStatus,
 }) => {
   const sideBySide = viewportWidth >= 76 && viewportHeight >= 14;
   const compactHeight = viewportHeight < 20;
@@ -32,7 +40,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
     ? profile.specs.slice(0, 4)
     : profile.specs;
 
-  const syncBadge = remoteSynced ? '[data: remote]' : '[data: bundled]';
+  const dateTag = formatDateTag(profile.updatedAt);
+  const syncBadge =
+    remoteStatus === 'raw' || remoteStatus === 'mirror'
+      ? `[data: ${remoteStatus}${dateTag}]`
+      : '[data: bundled]';
 
   if (sideBySide) {
     return (

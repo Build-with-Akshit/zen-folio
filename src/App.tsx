@@ -64,11 +64,11 @@ export const App: React.FC<AppProps> = ({
     let cancelled = false;
     const controller = new AbortController();
 
-    void fetchRemoteProfile(PROFILE, undefined, 2000, controller.signal).then((merged) => {
+    void fetchRemoteProfile(PROFILE, undefined, 2000, controller.signal).then((result) => {
       if (cancelled) return;
-      if (merged) {
-        setProfile(merged);
-        setRemoteStatus('synced');
+      if (result) {
+        setProfile(result.data);
+        setRemoteStatus(result.source);
       } else {
         setRemoteStatus('bundled');
       }
@@ -216,6 +216,7 @@ export const App: React.FC<AppProps> = ({
       <BootScreen
         theme={theme}
         remoteStatus={remoteStatus}
+        remoteUpdatedAt={profile.updatedAt}
         onComplete={() => setBooting(false)}
       />
     );
@@ -318,7 +319,7 @@ export const App: React.FC<AppProps> = ({
               theme={theme}
               viewportWidth={viewportWidth}
               viewportHeight={viewportHeight}
-              remoteSynced={remoteStatus === 'synced'}
+              remoteStatus={remoteStatus}
             />
           )}
           {activeTab === 1 && (

@@ -6,6 +6,7 @@ import type {
   PortfolioLinks,
   ProfileData,
   Project,
+  RemoteDataSource,
   RemotePortfolioPayload,
   SkillGroup,
   SkillItem,
@@ -16,7 +17,14 @@ export const REMOTE_REPO = 'Build-with-Akshit/zen-folio';
 export const REMOTE_BRANCH = 'master';
 export const REMOTE_STATS_BRANCH = 'stats';
 export const REMOTE_PORTFOLIO_URL = `https://raw.githubusercontent.com/${REMOTE_REPO}/${REMOTE_BRANCH}/portfolio.json`;
+export const REMOTE_PORTFOLIO_CDN_URL = `https://cdn.jsdelivr.net/gh/${REMOTE_REPO}@${REMOTE_BRANCH}/portfolio.json`;
 export const REMOTE_GITHUB_STATS_URL = `https://raw.githubusercontent.com/${REMOTE_REPO}/${REMOTE_STATS_BRANCH}/github-stats.json`;
+export const REMOTE_GITHUB_STATS_CDN_URL = `https://cdn.jsdelivr.net/gh/${REMOTE_REPO}@${REMOTE_STATS_BRANCH}/github-stats.json`;
+
+export const ALLOWED_FETCH_HOSTS = new Set([
+  'raw.githubusercontent.com',
+  'cdn.jsdelivr.net',
+]);
 
 export const SCHEMA_VERSION = 1;
 export const MAX_REMOTE_BYTES = 64 * 1024;
@@ -253,6 +261,13 @@ export function mergeRemotePayload(base: ProfileData, raw: unknown): ProfileData
     links: { ...base.links },
   };
 
+  if (typeof payload.updatedAt === 'string') {
+    const updatedAt = sanitizeText(payload.updatedAt);
+    if (updatedAt && !Number.isNaN(Date.parse(updatedAt))) {
+      next.updatedAt = updatedAt;
+    }
+  }
+
   if (isRecord(payload.profile)) {
     const role = sanitizeText(payload.profile.role);
     const college = sanitizeText(payload.profile.college);
@@ -377,7 +392,7 @@ async function readResponseWithLimit(
     if (done) break;
     total += value.byteLength;
     if (total > maxBytes) {
-      await reader.cancel().catch(() => {});
+      void reader.cancel().catch(() => {});
       return null;
     }
     chunks.push(value);
@@ -393,12 +408,32 @@ async function readResponseWithLimit(
   return new TextDecoder().decode(merged);
 }
 
+export function isAllowedFetchUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === 'https:' &&
+      ALLOWED_FETCH_HOSTS.has(parsed.hostname.toLowerCase())
+    );
+  } catch {
+    return false;
+  }
+}
+
+function classifyFetchSource(url: string): RemoteDataSource {
+  try {
+    return new URL(url).hostname.toLowerCase() === 'cdn.jsdelivr.net' ? 'mirror' : 'raw';
+  } catch {
+    return 'raw';
+  }
+}
+
 async function fetchJsonWithLimit(
   url: string,
   timeoutMs: number,
   externalSignal?: AbortSignal
 ): Promise<unknown | null> {
-  if (externalSignal?.aborted) return null;
+  if (externalSignal?.aborted || !isAllowedFetchUrl(url)) return null;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -407,6 +442,7 @@ async function fetchJsonWithLimit(
 
   try {
     const response = await fetch(url, {
+      redirect: 'error',
       headers: {
         Accept: 'application/json',
         'User-Agent': 'zen-folio-akshit',
@@ -415,6 +451,7 @@ async function fetchJsonWithLimit(
     });
 
     if (!response.ok) return null;
+    if (response.url && !isAllowedFetchUrl(response.url)) return null;
     const text = await readResponseWithLimit(response, MAX_REMOTE_BYTES);
     if (text === null) return null;
 
@@ -427,24 +464,86 @@ async function fetchJsonWithLimit(
   }
 }
 
+export interface SequentialFetchResult<T> {
+  data: T;
+  source: RemoteDataSource;
+}
+
+async function fetchSequentialValid<T>(
+  urls: string[],
+  firstAttemptTimeoutMs: number,
+  totalTimeoutMs: number,
+  validate: (raw: unknown) => T | null,
+  externalSignal?: AbortSignal
+): Promise<SequentialFetchResult<T> | null> {
+  if (externalSignal?.aborted || urls.length === 0) return null;
+
+  const deadline = Date.now() + totalTimeoutMs;
+
+  for (let i = 0; i < urls.length; i++) {
+    if (externalSignal?.aborted) return null;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+
+    const targetUrl = urls[i]!;
+    const attemptTimeout = i === 0 ? Math.min(firstAttemptTimeoutMs, remaining) : remaining;
+    const raw = await fetchJsonWithLimit(targetUrl, attemptTimeout, externalSignal);
+    if (raw === null) continue;
+
+    const parsed = validate(raw);
+    if (parsed !== null) {
+      return {
+        data: parsed,
+        source: classifyFetchSource(targetUrl),
+      };
+    }
+  }
+
+  return null;
+}
+
 export async function fetchRemoteProfile(
   base: ProfileData,
-  url = REMOTE_PORTFOLIO_URL,
-  timeoutMs = 2000,
+  urlOrList?: string | string[],
+  totalTimeoutMs = 2000,
   externalSignal?: AbortSignal
-): Promise<ProfileData | null> {
-  const data = await fetchJsonWithLimit(url, timeoutMs, externalSignal);
-  if (data === null) return null;
-  return mergeRemotePayload(base, data);
+): Promise<SequentialFetchResult<ProfileData> | null> {
+  const urls = Array.isArray(urlOrList)
+    ? urlOrList
+    : urlOrList
+      ? [urlOrList]
+      : [REMOTE_PORTFOLIO_URL, REMOTE_PORTFOLIO_CDN_URL];
+  // Give raw ~1.3s inside the 2s boot budget (or 65% of smaller budgets) before jsDelivr fallback.
+  const firstTimeout =
+    urls.length > 1 ? Math.min(1300, Math.floor(totalTimeoutMs * 0.65)) : totalTimeoutMs;
+  return fetchSequentialValid(
+    urls,
+    firstTimeout,
+    totalTimeoutMs,
+    (raw) => mergeRemotePayload(base, raw),
+    externalSignal
+  );
 }
 
 export async function fetchRemoteGitHubStats(
   expectedUsername: string,
-  url = REMOTE_GITHUB_STATS_URL,
-  timeoutMs = 3000,
+  urlOrList?: string | string[],
+  totalTimeoutMs = 5000,
   externalSignal?: AbortSignal
-): Promise<GitHubStatsSnapshot | null> {
-  const data = await fetchJsonWithLimit(url, timeoutMs, externalSignal);
-  if (data === null) return null;
-  return parseGitHubStatsSnapshot(data, expectedUsername);
+): Promise<SequentialFetchResult<GitHubStatsSnapshot> | null> {
+  const urls = Array.isArray(urlOrList)
+    ? urlOrList
+    : urlOrList
+      ? [urlOrList]
+      : [REMOTE_GITHUB_STATS_URL, REMOTE_GITHUB_STATS_CDN_URL];
+  // Try raw for ~1.5s first; fall back to jsDelivr within the 5s GitHub tab window.
+  const firstTimeout =
+    urls.length > 1 ? Math.min(1500, Math.floor(totalTimeoutMs * 0.65)) : totalTimeoutMs;
+  return fetchSequentialValid(
+    urls,
+    firstTimeout,
+    totalTimeoutMs,
+    (raw) => parseGitHubStatsSnapshot(raw, expectedUsername),
+    externalSignal
+  );
 }

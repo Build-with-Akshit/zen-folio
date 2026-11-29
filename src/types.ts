@@ -53,6 +53,8 @@ export interface PortfolioLinks {
   certificates?: string;
 }
 
+export type RemoteDataSource = 'raw' | 'mirror';
+
 export interface ProfileData {
   name: string;
   handle: string;
@@ -65,10 +67,12 @@ export interface ProfileData {
   skills: SkillGroup[];
   projects: Project[];
   achievements: Achievement[];
+  updatedAt?: string;
 }
 
 export interface RemotePortfolioPayload {
   schemaVersion: number;
+  updatedAt?: string;
   profile?: {
     role?: string;
     college?: string;
