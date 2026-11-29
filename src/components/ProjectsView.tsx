@@ -8,7 +8,16 @@ interface ProjectsViewProps {
   theme: Theme;
   viewportWidth: number;
   viewportHeight: number;
-  isActive: boolean;
+  isFocused: boolean;
+}
+
+function isCtrlEnter(input: string, key: { ctrl: boolean; return: boolean }): boolean {
+  return (
+    (key.ctrl && key.return) ||
+    input === '\n' ||
+    input === '[13;5u' ||
+    input === '[27;5;13~'
+  );
 }
 
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
@@ -16,7 +25,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   theme,
   viewportWidth,
   viewportHeight,
-  isActive,
+  isFocused,
 }) => {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [statusMsg, setStatusMsg] = useState('');
@@ -26,7 +35,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const selected = projects[safeIdx];
 
   const compact = viewportHeight < 15;
-  const listWidth = viewportWidth >= 70 ? 23 : 19;
+  const listWidth = viewportWidth >= 70 ? 25 : 19;
 
   useInput(
     (input, key) => {
@@ -44,23 +53,27 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         return;
       }
 
-      if (input === 'o' || key.return) {
-        setStatusMsg(`Opening repo: ${selected.repoUrl}`);
-        void safeOpenUrl(selected.repoUrl).then((ok) => {
-          if (!ok) setStatusMsg(`Could not open ${selected.repoUrl}`);
-        });
-        return;
-      }
-
-      if (input === 'l' && selected.liveUrl) {
+      if (isCtrlEnter(input, key) || input === 'l') {
+        if (!selected.liveUrl) {
+          setStatusMsg('No deployed live link configured for this project');
+          return;
+        }
         const liveUrl = selected.liveUrl;
         setStatusMsg(`Opening live demo: ${liveUrl}`);
         void safeOpenUrl(liveUrl).then((ok) => {
           if (!ok) setStatusMsg(`Could not open ${liveUrl}`);
         });
+        return;
+      }
+
+      if (key.return || input === 'o') {
+        setStatusMsg(`Opening GitHub: ${selected.repoUrl}`);
+        void safeOpenUrl(selected.repoUrl).then((ok) => {
+          if (!ok) setStatusMsg(`Could not open ${selected.repoUrl}`);
+        });
       }
     },
-    { isActive }
+    { isActive: isFocused }
   );
 
   if (!selected) {
@@ -72,6 +85,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     ?.map((l) => `${l.name} ${l.percent}%`)
     .join(' • ');
 
+  const hintText = isFocused
+    ? `[↑↓] Select • [Enter] GitHub${selected.liveUrl ? ' • [Ctrl+Enter/l] Live' : ''} • [Esc/←] Nav`
+    : 'Press [Enter] or [→] to enter projects menu';
+
   return (
     <Box flexDirection="column" flexGrow={1}>
       <Box justifyContent="space-between" gap={1}>
@@ -80,8 +97,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             PROJECTS
           </Text>
         </Box>
-        <Text color={theme.muted} wrap="truncate-end">
-          [↑↓/jk] Browse • [o] Repo{selected.liveUrl ? ' • [l] Live' : ''}
+        <Text color={isFocused ? theme.accent : theme.muted} wrap="truncate-end">
+          {hintText}
         </Text>
       </Box>
 
@@ -91,7 +108,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           flexShrink={0}
           flexDirection="column"
           borderStyle="round"
-          borderColor={theme.muted}
+          borderColor={isFocused ? theme.border : theme.muted}
           paddingX={1}
         >
           {projects.map((proj, idx) => {
@@ -114,7 +131,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           flexGrow={1}
           flexDirection="column"
           borderStyle="round"
-          borderColor={theme.border}
+          borderColor={isFocused ? theme.accent : theme.muted}
           paddingX={1}
         >
           <Text color={theme.accent} bold wrap="truncate-end">

@@ -51,7 +51,7 @@ export const BootScreen: React.FC<BootScreenProps> = ({
   const bootLogs = [
     '[  OK  ] Initializing ZEN-FOLIO subsystem...',
     '[  OK  ] Mounting /dev/akshit/profile (read-only)...',
-    '[  OK  ] Loading modules: JS, React 19, Node, Redis...',
+    '[  OK  ] Loading modules: JavaScript, React 19, Node.js...',
     remoteLine,
     '[  OK  ] Starting ANSI alternate screen workspace...',
   ];

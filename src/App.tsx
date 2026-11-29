@@ -24,6 +24,8 @@ const TABS = [
   { id: 'shell', label: '[6] Shell' },
 ] as const;
 
+type FocusArea = 'nav' | 'content';
+
 interface AppProps {
   initialTheme?: ThemeId;
   skipBoot?: boolean;
@@ -50,8 +52,6 @@ function skillsNeedScroll(
 }
 
 function achievementsNeedScroll(profile: ProfileData, viewportHeight: number): boolean {
-  const showDetails = viewportHeight >= profile.achievements.length * 2 + 3;
-  if (showDetails) return false;
   const availableRows = Math.max(4, viewportHeight - 2);
   return profile.achievements.length > availableRows;
 }
@@ -68,6 +68,7 @@ export const App: React.FC<AppProps> = ({
   const [remoteStatus, setRemoteStatus] = useState<RemoteSyncStatus>('syncing');
   const [themeId, setThemeId] = useState<ThemeId>(initialTheme);
   const [activeTab, setActiveTab] = useState(0);
+  const [focusArea, setFocusArea] = useState<FocusArea>('nav');
   const [shellLocked, setShellLocked] = useState(false);
   const [dims, setDims] = useState(() => getTerminalSize(stdout));
 
@@ -76,7 +77,9 @@ export const App: React.FC<AppProps> = ({
 
   useEffect(() => {
     let cancelled = false;
-    void fetchRemoteProfile(PROFILE).then((merged) => {
+    const controller = new AbortController();
+
+    void fetchRemoteProfile(PROFILE, undefined, 2000, controller.signal).then((merged) => {
       if (cancelled) return;
       if (merged) {
         setProfile(merged);
@@ -85,8 +88,10 @@ export const App: React.FC<AppProps> = ({
         setRemoteStatus('bundled');
       }
     });
+
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, []);
 
@@ -113,10 +118,15 @@ export const App: React.FC<AppProps> = ({
   const viewportWidth = dims.cols - 28;
   const viewportHeight = dims.rows - 11 - verticalPad * 2;
 
-  const viewOwnsVerticalKeys =
+  const currentTabFocusable =
     activeTab === 2 ||
     (activeTab === 1 && skillsNeedScroll(profile, viewportWidth, viewportHeight)) ||
     (activeTab === 3 && achievementsNeedScroll(profile, viewportHeight));
+
+  const selectTab = (nextTab: number) => {
+    setActiveTab(nextTab);
+    setFocusArea('nav');
+  };
 
   useInput(
     (input, key) => {
@@ -136,43 +146,64 @@ export const App: React.FC<AppProps> = ({
 
       if (input === '/') {
         setActiveTab(5);
+        setFocusArea('content');
         setShellLocked(true);
         return;
       }
 
-      if (key.return && activeTab === 5) {
-        setShellLocked(true);
+      if (focusArea === 'content') {
+        if (key.escape || key.leftArrow) {
+          setFocusArea('nav');
+          return;
+        }
+        if (key.tab && key.shift) {
+          selectTab((activeTab - 1 + TABS.length) % TABS.length);
+          return;
+        }
+        if (key.tab) {
+          selectTab((activeTab + 1) % TABS.length);
+          return;
+        }
+        if (input >= '1' && input <= '6') {
+          selectTab(Number(input) - 1);
+        }
         return;
+      }
+
+      if (key.return || key.rightArrow) {
+        if (activeTab === 5) {
+          setFocusArea('content');
+          setShellLocked(true);
+          return;
+        }
+        if (currentTabFocusable) {
+          setFocusArea('content');
+          return;
+        }
       }
 
       if (key.tab && key.shift) {
-        setActiveTab((prev) => (prev - 1 + TABS.length) % TABS.length);
+        selectTab((activeTab - 1 + TABS.length) % TABS.length);
         return;
       }
 
-      if (key.tab || key.rightArrow) {
-        setActiveTab((prev) => (prev + 1) % TABS.length);
+      if (key.tab) {
+        selectTab((activeTab + 1) % TABS.length);
         return;
       }
 
-      if (key.leftArrow) {
-        setActiveTab((prev) => (prev - 1 + TABS.length) % TABS.length);
+      if (key.downArrow || input === 'j') {
+        selectTab((activeTab + 1) % TABS.length);
         return;
       }
 
-      if (!viewOwnsVerticalKeys) {
-        if (key.downArrow || input === 'j') {
-          setActiveTab((prev) => (prev + 1) % TABS.length);
-          return;
-        }
-        if (key.upArrow || input === 'k') {
-          setActiveTab((prev) => (prev - 1 + TABS.length) % TABS.length);
-          return;
-        }
+      if (key.upArrow || input === 'k') {
+        selectTab((activeTab - 1 + TABS.length) % TABS.length);
+        return;
       }
 
       if (input >= '1' && input <= '6') {
-        setActiveTab(Number(input) - 1);
+        selectTab(Number(input) - 1);
       }
     },
     { isActive: tooSmall || (!booting && !shellLocked) }
@@ -202,7 +233,23 @@ export const App: React.FC<AppProps> = ({
     );
   }
 
-  const interactiveView = !booting && !tooSmall && !shellLocked;
+  const contentFocused = !booting && !tooSmall && !shellLocked && focusArea === 'content';
+
+  const modeBadge = shellLocked
+    ? 'MODE: SHELL'
+    : focusArea === 'content'
+      ? activeTab === 2
+        ? 'MODE: PROJECTS'
+        : 'MODE: FOCUS'
+      : 'MODE: NAV';
+
+  const shortcutHint = shellLocked
+    ? '[Esc] Nav Mode • [Tab] Complete • [Ctrl+C] Quit'
+    : focusArea === 'content'
+      ? activeTab === 2
+        ? '[↑↓] Pick • [Enter] Repo • [Ctrl+Enter/l] Live • [Esc/←] Back'
+        : '[↑↓/jk] Scroll • [Esc/←] Back to Nav • [t] Theme • [q] Quit'
+      : '[↑↓/1-6] Tabs • [Enter/→] Open • [t] Theme • [/] Shell • [q] Quit';
 
   return (
     <Box flexDirection="column" height={dims.rows - 1} paddingX={1}>
@@ -237,7 +284,7 @@ export const App: React.FC<AppProps> = ({
           flexShrink={0}
           flexDirection="column"
           borderStyle="round"
-          borderColor={theme.muted}
+          borderColor={focusArea === 'nav' && !shellLocked ? theme.border : theme.muted}
           paddingX={1}
         >
           <Text color={theme.secondary} bold>
@@ -262,7 +309,9 @@ export const App: React.FC<AppProps> = ({
         <Box
           flexGrow={1}
           borderStyle="round"
-          borderColor={shellLocked ? theme.accent : theme.border}
+          borderColor={
+            shellLocked ? theme.accent : focusArea === 'content' ? theme.border : theme.muted
+          }
           paddingX={1}
           paddingY={verticalPad}
           flexDirection="column"
@@ -282,7 +331,7 @@ export const App: React.FC<AppProps> = ({
               theme={theme}
               viewportWidth={viewportWidth}
               viewportHeight={viewportHeight}
-              isActive={interactiveView}
+              isActive={contentFocused}
             />
           )}
           {activeTab === 2 && (
@@ -291,7 +340,7 @@ export const App: React.FC<AppProps> = ({
               theme={theme}
               viewportWidth={viewportWidth}
               viewportHeight={viewportHeight}
-              isActive={interactiveView}
+              isFocused={contentFocused}
             />
           )}
           {activeTab === 3 && (
@@ -299,7 +348,7 @@ export const App: React.FC<AppProps> = ({
               profile={profile}
               theme={theme}
               viewportHeight={viewportHeight}
-              isActive={interactiveView}
+              isActive={contentFocused}
             />
           )}
           {activeTab === 4 && (
@@ -307,7 +356,7 @@ export const App: React.FC<AppProps> = ({
               profile={profile}
               theme={theme}
               viewportHeight={viewportHeight}
-              isActive={interactiveView}
+              isActive={!booting && !tooSmall && !shellLocked && activeTab === 4}
             />
           )}
           {activeTab === 5 && (
@@ -317,7 +366,10 @@ export const App: React.FC<AppProps> = ({
               viewportHeight={viewportHeight}
               shellLocked={shellLocked}
               onSwitchTheme={switchTheme}
-              onExitShellMode={() => setShellLocked(false)}
+              onExitShellMode={() => {
+                setShellLocked(false);
+                setFocusArea('nav');
+              }}
             />
           )}
         </Box>
@@ -337,15 +389,15 @@ export const App: React.FC<AppProps> = ({
             │ shell: zen-folio │ entropy: filtered │ zero noise.
           </Text>
         </Box>
-        <Box flexShrink={0} justifyContent="space-between">
+        <Box flexShrink={0} justifyContent="space-between" gap={1}>
           <Text color={theme.muted} wrap="truncate-end">
-            {shellLocked
-              ? '[Esc] Exit Shell Mode • [Ctrl+C] Quit'
-              : '[1-6/←→] Tabs • [t] Theme • [/] Shell • [q] Quit'}
+            {shortcutHint}
           </Text>
-          <Text color={shellLocked ? theme.accent : theme.secondary} bold>
-            {shellLocked ? 'MODE: SHELL (Esc)' : 'MODE: NAV'}
-          </Text>
+          <Box flexShrink={0}>
+            <Text color={shellLocked || focusArea === 'content' ? theme.accent : theme.secondary} bold>
+              {modeBadge}
+            </Text>
+          </Box>
         </Box>
       </Box>
     </Box>

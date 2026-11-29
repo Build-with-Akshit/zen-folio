@@ -10,18 +10,14 @@ import type {
   SkillTag,
 } from './types.js';
 
-export const REMOTE_PORTFOLIO_URL =
-  'https://raw.githubusercontent.com/Build-with-Akshit/zen-folio/main/portfolio.json';
+export const REMOTE_REPO = 'Build-with-Akshit/zen-folio';
+export const REMOTE_BRANCH = 'master';
+export const REMOTE_PORTFOLIO_URL = `https://raw.githubusercontent.com/${REMOTE_REPO}/${REMOTE_BRANCH}/portfolio.json`;
 
 export const SCHEMA_VERSION = 1;
+export const MAX_REMOTE_BYTES = 64 * 1024;
 
-const VALID_SKILL_TAGS = new Set<SkillTag>([
-  'PRIMARY',
-  'SHIPPED',
-  'ACTIVE',
-  'LEARNING',
-  'FAMILIAR',
-]);
+const VALID_SKILL_TAGS = new Set<SkillTag>(['SHIPPED']);
 
 // Strip ANSI CSI/OSC/ESC sequences and C0/C1 control characters to prevent terminal injection.
 export function sanitizeText(value: unknown): string {
@@ -35,18 +31,13 @@ export function sanitizeText(value: unknown): string {
     .trim();
 }
 
-export function sanitizeUrl(value: unknown): string | undefined {
+export function sanitizeHttpsUrl(value: unknown): string | undefined {
   const clean = sanitizeText(value);
   if (!clean) return undefined;
 
-  if (clean.startsWith('mailto:')) {
-    const emailPart = clean.slice('mailto:'.length);
-    return emailPart.includes('@') ? clean : undefined;
-  }
-
   try {
-    const parsed = new URL(encodeURI(decodeURI(clean)));
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+    const parsed = new URL(clean);
+    if (parsed.protocol === 'https:') {
       return clean;
     }
     return undefined;
@@ -55,13 +46,31 @@ export function sanitizeUrl(value: unknown): string | undefined {
   }
 }
 
+export function sanitizeEmail(value: unknown): string | undefined {
+  const clean = sanitizeText(value);
+  if (!clean) return undefined;
+  return /^[^\s@/:\\]+@[^\s@/:\\]+\.[^\s@/:\\]+$/.test(clean) ? clean : undefined;
+}
+
 export async function safeOpenUrl(rawUrl: string): Promise<boolean> {
-  const valid = sanitizeUrl(rawUrl);
+  const valid = sanitizeHttpsUrl(rawUrl);
   if (!valid) return false;
 
   try {
-    const target = valid.startsWith('mailto:') ? valid : encodeURI(decodeURI(valid));
-    await open(target);
+    // new URL().href percent-encodes non-ASCII paths such as Devanagari safely for Windows/macOS/Linux.
+    await open(new URL(valid).href);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function safeOpenEmail(rawEmail: string): Promise<boolean> {
+  const valid = sanitizeEmail(rawEmail);
+  if (!valid) return false;
+
+  try {
+    await open(`mailto:${valid}`);
     return true;
   } catch {
     return false;
@@ -109,7 +118,7 @@ function parseProjects(raw: unknown): Project[] | undefined {
     const name = sanitizeText(item.name);
     const tagline = sanitizeText(item.tagline);
     const description = sanitizeText(item.description);
-    const repoUrl = sanitizeUrl(item.repoUrl);
+    const repoUrl = sanitizeHttpsUrl(item.repoUrl);
     if (!id || !name || !tagline || !description || !repoUrl) continue;
 
     const highlights = Array.isArray(item.highlights)
@@ -118,16 +127,17 @@ function parseProjects(raw: unknown): Project[] | undefined {
     const stack = Array.isArray(item.stack)
       ? item.stack.map(sanitizeText).filter(Boolean)
       : [];
-    const liveUrl = sanitizeUrl(item.liveUrl);
+    const liveUrl = sanitizeHttpsUrl(item.liveUrl);
 
     const languages: Array<{ name: string; percent: number }> = [];
     if (Array.isArray(item.languages)) {
       for (const lang of item.languages) {
         if (!isRecord(lang)) continue;
         const langName = sanitizeText(lang.name);
-        const percent = typeof lang.percent === 'number' && Number.isFinite(lang.percent)
-          ? Math.max(0, Math.min(100, Math.round(lang.percent)))
-          : null;
+        const percent =
+          typeof lang.percent === 'number' && Number.isFinite(lang.percent)
+            ? Math.max(0, Math.min(100, Math.round(lang.percent)))
+            : null;
         if (langName && percent !== null) {
           languages.push({ name: langName, percent });
         }
@@ -158,14 +168,12 @@ function parseAchievements(raw: unknown): Achievement[] | undefined {
     if (!isRecord(item)) continue;
     const title = sanitizeText(item.title);
     const date = sanitizeText(item.date);
-    const type = sanitizeText(item.type);
     const detail = sanitizeText(item.detail);
-    if (!title || !type) continue;
+    if (!title) continue;
 
     list.push({
       title,
       date,
-      type,
       ...(detail ? { detail } : {}),
     });
   }
@@ -211,15 +219,15 @@ export function mergeRemotePayload(base: ProfileData, raw: unknown): ProfileData
   }
 
   if (isRecord(payload.links)) {
-    const github = sanitizeUrl(payload.links.github);
-    const linkedin = sanitizeUrl(payload.links.linkedin);
-    const leetcode = sanitizeUrl(payload.links.leetcode);
-    const email = sanitizeText(payload.links.email);
+    const github = sanitizeHttpsUrl(payload.links.github);
+    const linkedin = sanitizeHttpsUrl(payload.links.linkedin);
+    const leetcode = sanitizeHttpsUrl(payload.links.leetcode);
+    const email = sanitizeEmail(payload.links.email);
 
     const links: PortfolioLinks = {
       github: github ?? base.links.github,
       linkedin: linkedin ?? base.links.linkedin,
-      email: email && email.includes('@') ? email : base.links.email,
+      email: email ?? base.links.email,
       ...(leetcode ?? base.links.leetcode ? { leetcode: leetcode ?? base.links.leetcode } : {}),
     };
     next.links = links;
@@ -237,13 +245,61 @@ export function mergeRemotePayload(base: ProfileData, raw: unknown): ProfileData
   return next;
 }
 
+async function readResponseWithLimit(
+  response: Response,
+  maxBytes: number
+): Promise<string | null> {
+  const contentLength = response.headers.get('content-length');
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return null;
+    }
+  }
+
+  if (!response.body) {
+    const buf = await response.arrayBuffer();
+    if (buf.byteLength > maxBytes) return null;
+    return new TextDecoder().decode(buf);
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new TextDecoder().decode(merged);
+}
+
 export async function fetchRemoteProfile(
   base: ProfileData,
   url = REMOTE_PORTFOLIO_URL,
-  timeoutMs = 2000
+  timeoutMs = 2000,
+  externalSignal?: AbortSignal
 ): Promise<ProfileData | null> {
+  if (externalSignal?.aborted) return null;
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onAbort, { once: true });
 
   try {
     const response = await fetch(url, {
@@ -255,11 +311,15 @@ export async function fetchRemoteProfile(
     });
 
     if (!response.ok) return null;
-    const data: unknown = await response.json();
+    const text = await readResponseWithLimit(response, MAX_REMOTE_BYTES);
+    if (text === null) return null;
+
+    const data: unknown = JSON.parse(text);
     return mergeRemotePayload(base, data);
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onAbort);
   }
 }

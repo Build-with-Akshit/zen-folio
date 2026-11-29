@@ -157,6 +157,9 @@ async function main(): Promise<void> {
   } finally {
     restoreTerminal();
   }
+
+  // Ensure idle HTTP keep-alive sockets do not delay returning the user's shell prompt.
+  process.exit(0);
 }
 
 void main();

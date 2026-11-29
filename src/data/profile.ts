@@ -8,6 +8,7 @@ export const PROFILE: ProfileData = {
   college: 'B.Tech CSE @ MSIT',
   status: '● delhi, in │ msit-cse │ tty: @zen-folio/akshit',
   specs: [
+    ['Title', "Builder of Things That Don't Exist Yet"],
     ['College', 'B.Tech CSE @ MSIT'],
     ['Location', 'Delhi, IN'],
     ['Focus', 'AI & System-Level Architecture'],
@@ -26,9 +27,9 @@ export const PROFILE: ProfileData = {
     {
       category: 'CORE LANGUAGES',
       items: [
-        { name: 'JavaScript (ES2024)', tag: 'PRIMARY', context: 'DropThing, APIs, Tooling' },
-        { name: 'HTML / CSS', tag: 'ACTIVE', context: 'DropThing UI, SVG Cards' },
-        { name: 'SQL', tag: 'ACTIVE', context: 'SQLite Schema & Queries' },
+        { name: 'JavaScript', tag: 'SHIPPED', context: 'DropThing, Profile APIs, IP Counter' },
+        { name: 'HTML / CSS', tag: 'SHIPPED', context: 'DropThing UI, SVG Dashboards' },
+        { name: 'SQL', tag: 'SHIPPED', context: 'DropThing SQLite Queries' },
       ],
     },
     {
@@ -36,7 +37,7 @@ export const PROFILE: ProfileData = {
       items: [
         { name: 'React 19', tag: 'SHIPPED', context: 'DropThing Frontend' },
         { name: 'Express.js', tag: 'SHIPPED', context: 'DropThing REST API' },
-        { name: 'Node.js', tag: 'PRIMARY', context: 'Backend & Serverless APIs' },
+        { name: 'Node.js', tag: 'SHIPPED', context: 'DropThing Backend & Serverless' },
         { name: 'Vite', tag: 'SHIPPED', context: 'DropThing Build Pipeline' },
       ],
     },
@@ -47,15 +48,13 @@ export const PROFILE: ProfileData = {
         { name: 'Supabase S3', tag: 'SHIPPED', context: 'DropThing Object Storage' },
         { name: 'Upstash Redis', tag: 'SHIPPED', context: 'IP Map Counter Store' },
         { name: 'SQLite', tag: 'SHIPPED', context: 'DropThing Locker DB' },
-        { name: 'GitHub Actions', tag: 'ACTIVE', context: 'CI/CD & Scheduled Cron' },
+        { name: 'GitHub Actions', tag: 'SHIPPED', context: 'DropThing Cleanup Cron' },
       ],
     },
     {
-      category: 'TOOLS & SYSTEMS',
+      category: 'APIS & ARCHITECTURE',
       items: [
-        { name: 'Git / GitHub', tag: 'PRIMARY', context: 'Version Control & OSS' },
-        { name: 'Serverless APIs', tag: 'SHIPPED', context: 'Dynamic SVG Endpoints' },
-        { name: 'Linux / CLI', tag: 'ACTIVE', context: 'System Internals & TUI' },
+        { name: 'Serverless APIs', tag: 'SHIPPED', context: 'Dynamic SVG & Analytics' },
       ],
     },
   ],
@@ -74,7 +73,7 @@ export const PROFILE: ProfileData = {
       ],
       stack: ['React 19', 'Vite', 'Express.js', 'SQLite', 'Supabase S3'],
       repoUrl: 'https://github.com/Build-with-Akshit/DropThing',
-      liveUrl: 'https://dropthing.vercel.app',
+      liveUrl: 'https://dropthing.cv',
       languages: [
         { name: 'JavaScript', percent: 85 },
         { name: 'CSS', percent: 14 },
@@ -126,42 +125,34 @@ export const PROFILE: ProfileData = {
     {
       title: 'Startupathon & Ideathon — Finalist',
       date: '17 Oct 2026',
-      type: 'Competition',
     },
     {
       title: 'Artificial General Intelligence',
       date: '2 Jul 2026',
-      type: 'Certification',
     },
     {
       title: 'IP Addressing & Subnetting',
       date: '5 Jun 2026',
-      type: 'Certification',
     },
     {
       title: 'How Websites Work',
       date: '13 Mar 2026',
-      type: 'Certification',
     },
     {
       title: 'Google Cloud Study Jams 2025',
       date: '2025',
-      type: 'Program',
     },
     {
       title: 'Soldering Appreciation Certificate',
       date: '18 Sep 2025',
-      type: 'Workshop',
     },
     {
       title: 'Snapchat Lens Studio Workshop — Completion',
       date: '',
-      type: 'Workshop',
     },
     {
       title: 'ISTE Member Certificate',
       date: '',
-      type: 'Membership',
     },
   ],
 };

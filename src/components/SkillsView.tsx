@@ -10,17 +10,8 @@ interface SkillsViewProps {
   isActive: boolean;
 }
 
-function getTagColor(tag: SkillTag, theme: Theme): string {
-  switch (tag) {
-    case 'PRIMARY':
-      return theme.primary;
-    case 'SHIPPED':
-      return theme.success;
-    case 'ACTIVE':
-      return theme.accent;
-    default:
-      return theme.secondary;
-  }
+function getTagColor(_tag: SkillTag, theme: Theme): string {
+  return theme.success;
 }
 
 interface FlatLine {
@@ -129,7 +120,7 @@ export const SkillsView: React.FC<SkillsViewProps> = ({
         ))}
 
         <Text color={theme.muted} wrap="truncate-end">
-          [PRIMARY] daily driver   [SHIPPED] live in production   [ACTIVE] used in projects
+          [SHIPPED] verified in live shipped project repositories
         </Text>
       </Box>
     );
@@ -166,7 +157,7 @@ export const SkillsView: React.FC<SkillsViewProps> = ({
             );
           }
           const nameCol = (line.name ?? '').padEnd(20);
-          const tag = line.tag ?? 'ACTIVE';
+          const tag = line.tag ?? 'SHIPPED';
           const tagCol = `[${tag}]`.padEnd(10);
           return (
             <Text key={`it-${line.name}`} wrap="truncate-end">
@@ -183,7 +174,7 @@ export const SkillsView: React.FC<SkillsViewProps> = ({
       {!needsScroll && (
         <Box marginTop={1}>
           <Text color={theme.muted} wrap="truncate-end">
-            [PRIMARY] daily driver • [SHIPPED] in prod • [ACTIVE] in projects
+            [SHIPPED] verified in live shipped project repositories
           </Text>
         </Box>
       )}

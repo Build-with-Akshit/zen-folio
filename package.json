@@ -30,6 +30,14 @@
   ],
   "author": "Akshit",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Build-with-Akshit/zen-folio.git"
+  },
+  "homepage": "https://github.com/Build-with-Akshit/zen-folio#readme",
+  "bugs": {
+    "url": "https://github.com/Build-with-Akshit/zen-folio/issues"
+  },
   "dependencies": {
     "ink": "^5.2.1",
     "open": "^10.1.0",

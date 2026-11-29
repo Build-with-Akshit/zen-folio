@@ -18,12 +18,11 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
   const [scrollOffset, setScrollOffset] = useState(0);
 
   const items = profile.achievements;
-  const showDetailLines = viewportHeight >= items.length * 2 + 3;
-
   const availableRows = Math.max(4, viewportHeight - 2);
-  const maxOffset = showDetailLines ? 0 : Math.max(0, items.length - availableRows);
-  const needsScroll = maxOffset > 0;
+  const needsScroll = items.length > availableRows;
+  const maxOffset = Math.max(0, items.length - availableRows);
   const safeOffset = Math.min(scrollOffset, maxOffset);
+  const spacious = viewportHeight >= items.length + 5;
 
   useInput(
     (input, key) => {
@@ -55,7 +54,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
         )}
       </Box>
 
-      <Box flexDirection="column" marginTop={showDetailLines ? 1 : 0}>
+      <Box flexDirection="column" marginTop={spacious ? 1 : 0} gap={spacious ? 0 : 0}>
         {visibleItems.map((item, idx) => {
           const dateLabel = (item.date || '—').padEnd(11);
           return (
@@ -66,10 +65,9 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                 </Text>
                 <Text color={theme.text}> {item.title}</Text>
               </Text>
-              {showDetailLines && (
+              {item.detail && spacious && (
                 <Text color={theme.muted} wrap="truncate-end">
-                  {'              '}│ {item.type}
-                  {item.detail ? ` — ${item.detail}` : ''}
+                  {'              '}│ {item.detail}
                 </Text>
               )}
             </Box>
@@ -78,9 +76,9 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
       </Box>
 
       {!needsScroll && (
-        <Box marginTop={showDetailLines ? 1 : 0}>
+        <Box marginTop={spacious ? 1 : 0}>
           <Text color={theme.muted} wrap="truncate-end">
-            {items.length} verified records • dates omitted where unrecorded
+            {items.length} verified records • [—] where date unrecorded
           </Text>
         </Box>
       )}

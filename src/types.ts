@@ -13,7 +13,7 @@ export interface Theme {
   text: string;
 }
 
-export type SkillTag = 'PRIMARY' | 'SHIPPED' | 'ACTIVE' | 'LEARNING' | 'FAMILIAR';
+export type SkillTag = 'SHIPPED';
 
 export interface SkillItem {
   name: string;
@@ -41,7 +41,6 @@ export interface Project {
 export interface Achievement {
   title: string;
   date: string;
-  type: string;
   detail?: string;
 }
 

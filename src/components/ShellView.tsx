@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { safeOpenUrl } from '../remote.js';
+import { safeOpenEmail, safeOpenUrl } from '../remote.js';
 import type { ProfileData, Theme, ThemeId } from '../types.js';
 import { AKSHIT_ASCII } from './HomeView.js';
 
@@ -62,27 +62,35 @@ export const ShellView: React.FC<ShellViewProps> = ({
     );
   };
 
-  const resolveOpenTarget = (target: string): { label: string; url: string } | null => {
+  const resolveOpenTarget = (
+    target: string
+  ): { label: string; kind: 'url' | 'email'; value: string } | null => {
     switch (target) {
       case 'github':
-        return { label: 'GitHub', url: profile.links.github };
+        return { label: 'GitHub', kind: 'url', value: profile.links.github };
       case 'linkedin':
-        return { label: 'LinkedIn', url: profile.links.linkedin };
+        return { label: 'LinkedIn', kind: 'url', value: profile.links.linkedin };
       case 'leetcode':
         return profile.links.leetcode
-          ? { label: 'LeetCode', url: profile.links.leetcode }
+          ? { label: 'LeetCode', kind: 'url', value: profile.links.leetcode }
           : null;
       case 'email':
-        return { label: 'Email client', url: `mailto:${profile.links.email}` };
-      default: {
-        const match = profile.projects.find(
-          (p) =>
-            p.id.toLowerCase() === target ||
-            p.name.toLowerCase().replace(/\s+/g, '-') === target
-        );
-        if (!match) return null;
-        return { label: match.name, url: match.liveUrl ?? match.repoUrl };
+        return { label: 'Email client', kind: 'email', value: profile.links.email };
+      case 'ip-map':
+      case 'ip-map-counter': {
+        const proj = profile.projects.find((p) => p.id === 'ip-map-counter');
+        return proj ? { label: proj.name, kind: 'url', value: proj.liveUrl ?? proj.repoUrl } : null;
       }
+      case 'profile-apis': {
+        const proj = profile.projects.find((p) => p.id === 'profile-apis');
+        return proj ? { label: proj.name, kind: 'url', value: proj.liveUrl ?? proj.repoUrl } : null;
+      }
+      case 'dropthing': {
+        const proj = profile.projects.find((p) => p.id === 'dropthing');
+        return proj ? { label: proj.name, kind: 'url', value: proj.liveUrl ?? proj.repoUrl } : null;
+      }
+      default:
+        return null;
     }
   };
 
@@ -161,7 +169,7 @@ export const ShellView: React.FC<ShellViewProps> = ({
     if (lower === 'achievements' || lower === 'milestones') {
       const out: ShellLine[] = profile.achievements.map((a) => ({
         kind: 'out',
-        text: `[${a.date || '—'}] ${a.title} (${a.type})`,
+        text: `[${a.date || '—'}] ${a.title}`,
       }));
       appendOutput(trimmed, out);
       return;
@@ -204,9 +212,13 @@ export const ShellView: React.FC<ShellViewProps> = ({
         appendOutput(trimmed, [{ kind: 'error', text: `Unknown target: ${arg}` }]);
         return;
       }
-      void safeOpenUrl(resolved.url);
+      if (resolved.kind === 'email') {
+        void safeOpenEmail(resolved.value);
+      } else {
+        void safeOpenUrl(resolved.value);
+      }
       appendOutput(trimmed, [
-        { kind: 'accent', text: `Opening ${resolved.label}: ${resolved.url}` },
+        { kind: 'accent', text: `Opening ${resolved.label}: ${resolved.value}` },
       ]);
       return;
     }
