@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { safeOpenUrl } from '../remote.js';
+import { getAllowedOpenHost, safeOpenUrl } from '../remote.js';
 import type { ProfileData, Theme } from '../types.js';
 
 interface ProjectsViewProps {
@@ -9,15 +9,8 @@ interface ProjectsViewProps {
   viewportWidth: number;
   viewportHeight: number;
   isFocused: boolean;
-}
-
-function isCtrlEnter(input: string, key: { ctrl: boolean; return: boolean }): boolean {
-  return (
-    (key.ctrl && key.return) ||
-    input === '\n' ||
-    input === '[13;5u' ||
-    input === '[27;5;13~'
-  );
+  selectedProjectId?: string;
+  onSelectProjectId?: (id: string) => void;
 }
 
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
@@ -26,40 +19,63 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   viewportWidth,
   viewportHeight,
   isFocused,
+  selectedProjectId,
+  onSelectProjectId,
 }) => {
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [localSelectedId, setLocalSelectedId] = useState(() => profile.projects[0]?.id ?? '');
   const [statusMsg, setStatusMsg] = useState('');
 
+  useEffect(() => {
+    setStatusMsg('');
+  }, [selectedProjectId]);
+
   const projects = profile.projects;
-  const safeIdx = Math.min(selectedIndex, Math.max(0, projects.length - 1));
+  const activeId = selectedProjectId ?? localSelectedId;
+  const foundIdx = projects.findIndex((p) => p.id === activeId);
+  const safeIdx = foundIdx >= 0 ? foundIdx : 0;
   const selected = projects[safeIdx];
 
   const compact = viewportHeight < 15;
-  const listWidth = viewportWidth >= 70 ? 25 : 19;
+  const listWidth = viewportWidth >= 70 ? 25 : 21;
 
   useInput(
     (input, key) => {
       if (!selected || projects.length === 0) return;
 
       if (key.upArrow || input === 'k') {
-        setSelectedIndex((i) => (i > 0 ? i - 1 : projects.length - 1));
+        const nextIdx = safeIdx > 0 ? safeIdx - 1 : projects.length - 1;
+        const nextProj = projects[nextIdx];
+        if (nextProj) {
+          setLocalSelectedId(nextProj.id);
+          onSelectProjectId?.(nextProj.id);
+        }
         setStatusMsg('');
         return;
       }
 
       if (key.downArrow || input === 'j') {
-        setSelectedIndex((i) => (i < projects.length - 1 ? i + 1 : 0));
+        const nextIdx = safeIdx < projects.length - 1 ? safeIdx + 1 : 0;
+        const nextProj = projects[nextIdx];
+        if (nextProj) {
+          setLocalSelectedId(nextProj.id);
+          onSelectProjectId?.(nextProj.id);
+        }
         setStatusMsg('');
         return;
       }
 
-      if (isCtrlEnter(input, key) || input === 'l') {
+      if (input === 'l') {
         if (!selected.liveUrl) {
           setStatusMsg('No deployed live link configured for this project');
           return;
         }
         const liveUrl = selected.liveUrl;
-        setStatusMsg(`Opening live demo: ${liveUrl}`);
+        const host = getAllowedOpenHost(liveUrl);
+        if (!host) {
+          setStatusMsg('Blocked unapproved live URL host');
+          return;
+        }
+        setStatusMsg(`Opening ${liveUrl}`);
         void safeOpenUrl(liveUrl).then((ok) => {
           if (!ok) setStatusMsg(`Could not open ${liveUrl}`);
         });
@@ -67,7 +83,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       }
 
       if (key.return || input === 'o') {
-        setStatusMsg(`Opening GitHub: ${selected.repoUrl}`);
+        const host = getAllowedOpenHost(selected.repoUrl);
+        if (!host) {
+          setStatusMsg('Blocked unapproved repository URL host');
+          return;
+        }
+        setStatusMsg(`Opening ${selected.repoUrl}`);
         void safeOpenUrl(selected.repoUrl).then((ok) => {
           if (!ok) setStatusMsg(`Could not open ${selected.repoUrl}`);
         });
@@ -86,7 +107,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     .join(' • ');
 
   const hintText = isFocused
-    ? `[↑↓] Select • [Enter] GitHub${selected.liveUrl ? ' • [Ctrl+Enter/l] Live' : ''} • [Esc/←] Nav`
+    ? `[↑↓] Select • [Enter/o] GitHub${selected.liveUrl ? ' • [l] Live' : ''} • [Esc/←] Nav`
     : 'Press [Enter] or [→] to enter projects menu';
 
   return (
@@ -134,11 +155,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           borderColor={isFocused ? theme.accent : theme.muted}
           paddingX={1}
         >
-          <Text color={theme.accent} bold wrap="truncate-end">
-            {selected.name}
-          </Text>
-          <Text color={theme.secondary} wrap="truncate-end">
-            {selected.tagline}
+          <Text>
+            <Text color={theme.accent} bold>
+              {selected.name}
+            </Text>
+            <Text color={theme.muted}> : </Text>
+            <Text color={theme.secondary}>{selected.tagline}</Text>
           </Text>
 
           {!compact && (
@@ -174,7 +196,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       </Box>
 
       {statusMsg && (
-        <Text color={theme.success} wrap="truncate-end">
+        <Text color={theme.success}>
           ✓ {statusMsg}
         </Text>
       )}

@@ -42,6 +42,7 @@ export interface Achievement {
   title: string;
   date: string;
   detail?: string;
+  url?: string;
 }
 
 export interface PortfolioLinks {
@@ -49,6 +50,7 @@ export interface PortfolioLinks {
   linkedin: string;
   email: string;
   leetcode?: string;
+  certificates?: string;
 }
 
 export interface ProfileData {
@@ -82,4 +84,20 @@ export interface RemotePortfolioPayload {
 export interface CliOptions {
   theme: ThemeId;
   skipBoot: boolean;
+}
+
+export interface GitHubRepoSummary {
+  name: string;
+  stars: number;
+  language: string | null;
+}
+
+export interface GitHubStatsSnapshot {
+  schemaVersion: number;
+  username: string;
+  updatedAt: string;
+  publicRepos: number;
+  followers: number;
+  following: number;
+  repos: GitHubRepoSummary[];
 }

@@ -22,6 +22,7 @@ export const PROFILE: ProfileData = {
     linkedin: 'https://www.linkedin.com/in/हृद्य-रवींदे',
     email: 'akshit9359@gmail.com',
     leetcode: 'https://leetcode.com/u/Build-with-Akshit/',
+    certificates: 'https://drive.google.com/drive/folders/1G6dwgmZEeh0jpFoN99vHaHVDwFJ-jJ9J',
   },
   skills: [
     {
@@ -125,34 +126,52 @@ export const PROFILE: ProfileData = {
     {
       title: 'Startupathon & Ideathon — Finalist',
       date: '17 Oct 2026',
+      url: 'https://drive.google.com/file/d/1-ErjhlloEZtQI99AXAqOPtEPSPU2DQIe/',
     },
     {
       title: 'Artificial General Intelligence',
       date: '2 Jul 2026',
+      url: 'https://drive.google.com/file/d/1O16RXqKavu5VPL70JfJWppnercf7tiWm/view?usp=drive_link',
     },
     {
       title: 'IP Addressing & Subnetting',
       date: '5 Jun 2026',
+      url: 'https://drive.google.com/file/d/11-rywq4ZxstaTyXCvQZEvTdG9JMpaWsk/view?usp=drive_link',
     },
     {
       title: 'How Websites Work',
       date: '13 Mar 2026',
+      url: 'https://drive.google.com/file/d/1AvWLM0ISJfRK8py57Q_2KEj243wW0dM8/view?usp=drive_link',
     },
     {
       title: 'Google Cloud Study Jams 2025',
       date: '2025',
+      url: 'https://drive.google.com/file/d/163slvvJ1e09CI0ino5K7uIZYHYFkonDV/view?usp=drive_link',
     },
     {
       title: 'Soldering Appreciation Certificate',
       date: '18 Sep 2025',
+      url: 'https://drive.google.com/file/d/1mhbOqmkY2TGQjRpvyKcagaK9SC6doJtV/view?usp=drive_link',
     },
     {
       title: 'Snapchat Lens Studio Workshop — Completion',
-      date: '',
+      date: 'Mar 2026',
+      url: 'https://drive.google.com/file/d/1KR2ZsEB3mbEITuGYl_JXOZwEWNSHgzKs/view?usp=drive_link',
     },
     {
       title: 'ISTE Member Certificate',
+      date: '18 Nov 2025 – 18 Nov 2029',
+      url: 'https://drive.google.com/file/d/1iWkD5aRg6LavU9Dd8aC41D5DRPb0PjI3/view?usp=drive_link',
+    },
+    {
+      title: 'Unlox Certificate',
       date: '',
+      url: 'https://drive.google.com/file/d/1Jve99KAp4zP7sEpqCg3LrZM5BTkSc0At/',
+    },
+    {
+      title: 'Kaggle Certificate',
+      date: '',
+      url: 'https://drive.google.com/file/d/1S2qIrs27JEwAtZCTs8tw-qspKHFF6Wnf/view?usp=drive_link',
     },
   ],
 };

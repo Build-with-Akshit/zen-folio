@@ -22,12 +22,14 @@ npx @zen-folio/akshit
 | Key | Action |
 |---|---|
 | `↑`/`↓`, `j`/`k`, `1`–`6`, `Tab` | Switch tabs in `NAVIGATION` |
-| `Enter`, `→` | Focus active pane (`Projects`, scrollable lists, or `Shell`) |
+| `Enter`, `→`, `l` | Focus active pane (`Skills`, `Projects`, `Milestones`, or `Shell`) |
 | `Esc`, `←` | Return focus from active pane to `NAVIGATION` |
+| `↑`/`↓`, `j`/`k` (in `Skills`) | Highlight a skill and update the live Inspector; press `1`/`2`/`3` (or `Enter` for single-project skills) to jump into `[3] Projects` |
 | `↑`/`↓`, `j`/`k` (in `Projects`) | Browse projects (`DropThing`, `GitHub Profile APIs`, `IP Map Counter`) |
 | `Enter` / `o` (in `Projects`) | Open selected project GitHub repository |
-| `Ctrl+Enter` / `l` (in `Projects`) | Open selected project deployed live link |
-| `r` | Refresh live GitHub stats (tab 5) |
+| `l` (in `Projects`) | Open selected project deployed live link |
+| `↑`/`↓`, `j`/`k` (in `Milestones`) | Browse certifications & inspect attached certificate links (`Enter`/`o` opens selected certificate, `f` opens full Drive folder) |
+| `r` | Refresh GitHub stats snapshot from CDN (tab 5) |
 | `t` | Cycle active theme live |
 | `/` | Jump directly into Mini-Shell input mode |
 | `q`, `Ctrl+C` | Exit and restore original terminal screen and cursor |
@@ -47,7 +49,15 @@ On launch, the CLI fetches [`portfolio.json`](https://raw.githubusercontent.com/
 - Editing `portfolio.json` on GitHub updates every future `npx` run without republishing to npm.
 - Bundled fallback data in `src/data/profile.ts` is used automatically when offline, timed out, or on schema mismatch.
 - Guards applied to remote JSON: `schemaVersion === 1` validation, `64 KB` response byte limit, ANSI escape and control-character stripping, `https://` URL enforcement (`mailto:` restricted to email), and `[SHIPPED]` skill tag validation.
-- `package.json` uses `"files": ["dist"]`, so `portfolio.json` and `src/` stay out of the published npm package.
+- `package.json` uses `"files": ["dist"]`, so `portfolio.json`, `github-stats.json`, `.github/`, and `src/` stay out of the published npm package.
+
+## GitHub Telemetry (`github-stats.json`)
+
+To avoid hitting GitHub's unauthenticated `60 req/hr` per-IP limit for CLI visitors without shipping any API token inside the npm package:
+
+- [`.github/workflows/sync-github-stats.yml`](.github/workflows/sync-github-stats.yml) runs on GitHub Actions every 6 hours (with `concurrency` protection and manual `workflow_dispatch`), fetching the top 4 non-fork, non-archived public repositories via the CI-only `GITHUB_TOKEN` and force-pushing a single commit to the orphan `stats` branch (`github-stats.json`) so `master` commit history stays clean.
+- Tab `[5] GitHub` reads [`github-stats.json`](https://raw.githubusercontent.com/Build-with-Akshit/zen-folio/stats/github-stats.json) exclusively from `raw.githubusercontent.com` CDN (with a 5-minute session cache and strict `^[A-Za-z0-9._-]{1,100}$` repo name validation).
+- Pressing `r` bypasses the session cache and re-fetches the snapshot; if unavailable or offline, a clean fallback message is shown with zero fabricated numbers.
 
 ## Tools & Stack
 
@@ -65,7 +75,8 @@ On launch, the CLI fetches [`portfolio.json`](https://raw.githubusercontent.com/
 
 ### Built-In Platform Capabilities Used
 
-- **Node.js `fetch` + `AbortController`** (Node `>=18`): Non-blocking GitHub REST API telemetry and `portfolio.json` sync with bounded byte reading (`64 KB`).
+- **GitHub Actions (`actions/checkout@v4`, `actions/setup-node@v4`)**: Scheduled `github-stats.json` snapshot sync using CI-only `GITHUB_TOKEN` (`permissions: contents: write`).
+- **Node.js `fetch` + `AbortController`** (Node `>=18`): Non-blocking GitHub telemetry and `portfolio.json` sync with bounded byte reading (`64 KB`).
 - **ANSI Escape Sequences**: Alternate screen buffer (`\x1b[?1049h` / `\x1b[?1049l`) and cursor visibility (`\x1b[?25l` / `\x1b[?25h`) with `finally` and signal cleanup (`SIGINT`, `SIGTERM`, `exit`, `uncaughtException`, `unhandledRejection`).
 
 ## Local Development
@@ -93,7 +104,7 @@ npm pack --dry-run
 ## Publishing Checklist
 
 1. Enable 2FA on the npm account with publish access to `@zen-folio`.
-2. Verify `npm run typecheck`, `npm run build`, and `npm pack --dry-run` (tarball should contain only `dist/cli.js`, `README.md`, and `package.json`).
+2. Verify `npm run typecheck`, `npm run build`, and `npm pack --dry-run` (tarball should contain only `LICENSE`, `README.md`, `dist/cli.js`, and `package.json`).
 3. Log in and publish publicly:
 
 ```bash

@@ -1,6 +1,8 @@
 import open from 'open';
 import type {
   Achievement,
+  GitHubRepoSummary,
+  GitHubStatsSnapshot,
   PortfolioLinks,
   ProfileData,
   Project,
@@ -12,10 +14,14 @@ import type {
 
 export const REMOTE_REPO = 'Build-with-Akshit/zen-folio';
 export const REMOTE_BRANCH = 'master';
+export const REMOTE_STATS_BRANCH = 'stats';
 export const REMOTE_PORTFOLIO_URL = `https://raw.githubusercontent.com/${REMOTE_REPO}/${REMOTE_BRANCH}/portfolio.json`;
+export const REMOTE_GITHUB_STATS_URL = `https://raw.githubusercontent.com/${REMOTE_REPO}/${REMOTE_STATS_BRANCH}/github-stats.json`;
 
 export const SCHEMA_VERSION = 1;
 export const MAX_REMOTE_BYTES = 64 * 1024;
+const REPO_NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
+const MAX_STAT_COUNT = 10_000_000;
 
 const VALID_SKILL_TAGS = new Set<SkillTag>(['SHIPPED']);
 
@@ -52,9 +58,39 @@ export function sanitizeEmail(value: unknown): string | undefined {
   return /^[^\s@/:\\]+@[^\s@/:\\]+\.[^\s@/:\\]+$/.test(clean) ? clean : undefined;
 }
 
+const ALLOWED_OPEN_HOSTS = new Set([
+  'github.com',
+  'www.linkedin.com',
+  'linkedin.com',
+  'leetcode.com',
+  'www.leetcode.com',
+  'dropthing.cv',
+  'www.dropthing.cv',
+  'drive.google.com',
+]);
+
+export function isAllowedOpenHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (ALLOWED_OPEN_HOSTS.has(host)) return true;
+  return /^[a-z0-9-]+\.vercel\.app$/.test(host);
+}
+
+export function getAllowedOpenHost(value: unknown): string | undefined {
+  const valid = sanitizeHttpsUrl(value);
+  if (!valid) return undefined;
+
+  try {
+    const parsed = new URL(valid);
+    return isAllowedOpenHost(parsed.hostname) ? parsed.hostname : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function safeOpenUrl(rawUrl: string): Promise<boolean> {
   const valid = sanitizeHttpsUrl(rawUrl);
   if (!valid) return false;
+  if (!getAllowedOpenHost(valid)) return false;
 
   try {
     // new URL().href percent-encodes non-ASCII paths such as Devanagari safely for Windows/macOS/Linux.
@@ -79,6 +115,15 @@ export async function safeOpenEmail(rawEmail: string): Promise<boolean> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonNegInt(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_STAT_COUNT
+  );
 }
 
 function parseSkills(raw: unknown): SkillGroup[] | undefined {
@@ -169,12 +214,14 @@ function parseAchievements(raw: unknown): Achievement[] | undefined {
     const title = sanitizeText(item.title);
     const date = sanitizeText(item.date);
     const detail = sanitizeText(item.detail);
+    const url = sanitizeHttpsUrl(item.url);
     if (!title) continue;
 
     list.push({
       title,
       date,
       ...(detail ? { detail } : {}),
+      ...(url ? { url } : {}),
     });
   }
 
@@ -222,6 +269,7 @@ export function mergeRemotePayload(base: ProfileData, raw: unknown): ProfileData
     const github = sanitizeHttpsUrl(payload.links.github);
     const linkedin = sanitizeHttpsUrl(payload.links.linkedin);
     const leetcode = sanitizeHttpsUrl(payload.links.leetcode);
+    const certificates = sanitizeHttpsUrl(payload.links.certificates);
     const email = sanitizeEmail(payload.links.email);
 
     const links: PortfolioLinks = {
@@ -229,6 +277,9 @@ export function mergeRemotePayload(base: ProfileData, raw: unknown): ProfileData
       linkedin: linkedin ?? base.links.linkedin,
       email: email ?? base.links.email,
       ...(leetcode ?? base.links.leetcode ? { leetcode: leetcode ?? base.links.leetcode } : {}),
+      ...(certificates ?? base.links.certificates
+        ? { certificates: certificates ?? base.links.certificates }
+        : {}),
     };
     next.links = links;
   }
@@ -243,6 +294,60 @@ export function mergeRemotePayload(base: ProfileData, raw: unknown): ProfileData
   if (achievements) next.achievements = achievements;
 
   return next;
+}
+
+export function parseGitHubStatsSnapshot(
+  raw: unknown,
+  expectedUsername: string
+): GitHubStatsSnapshot | null {
+  if (!isRecord(raw) || raw.schemaVersion !== SCHEMA_VERSION) {
+    return null;
+  }
+
+  const username = sanitizeText(raw.username);
+  if (!username || username.toLowerCase() !== expectedUsername.toLowerCase()) {
+    return null;
+  }
+
+  const updatedAt = sanitizeText(raw.updatedAt);
+  if (!updatedAt || Number.isNaN(Date.parse(updatedAt))) {
+    return null;
+  }
+
+  if (
+    !isNonNegInt(raw.publicRepos) ||
+    !isNonNegInt(raw.followers) ||
+    !isNonNegInt(raw.following) ||
+    !Array.isArray(raw.repos)
+  ) {
+    return null;
+  }
+
+  const repos: GitHubRepoSummary[] = [];
+  for (const item of raw.repos) {
+    if (!isRecord(item)) continue;
+    if (item.fork === true || item.archived === true || item.private === true) continue;
+    const name = sanitizeText(item.name);
+    if (!name || !REPO_NAME_RE.test(name)) continue;
+    const stars = isNonNegInt(item.stars) ? item.stars : 0;
+    const language = item.language ? sanitizeText(item.language) || null : null;
+    repos.push({
+      name,
+      stars,
+      language,
+    });
+    if (repos.length >= 4) break;
+  }
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    username,
+    updatedAt,
+    publicRepos: raw.publicRepos,
+    followers: raw.followers,
+    following: raw.following,
+    repos,
+  };
 }
 
 async function readResponseWithLimit(
@@ -288,12 +393,11 @@ async function readResponseWithLimit(
   return new TextDecoder().decode(merged);
 }
 
-export async function fetchRemoteProfile(
-  base: ProfileData,
-  url = REMOTE_PORTFOLIO_URL,
-  timeoutMs = 2000,
+async function fetchJsonWithLimit(
+  url: string,
+  timeoutMs: number,
   externalSignal?: AbortSignal
-): Promise<ProfileData | null> {
+): Promise<unknown | null> {
   if (externalSignal?.aborted) return null;
 
   const controller = new AbortController();
@@ -314,12 +418,33 @@ export async function fetchRemoteProfile(
     const text = await readResponseWithLimit(response, MAX_REMOTE_BYTES);
     if (text === null) return null;
 
-    const data: unknown = JSON.parse(text);
-    return mergeRemotePayload(base, data);
+    return JSON.parse(text) as unknown;
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onAbort);
   }
+}
+
+export async function fetchRemoteProfile(
+  base: ProfileData,
+  url = REMOTE_PORTFOLIO_URL,
+  timeoutMs = 2000,
+  externalSignal?: AbortSignal
+): Promise<ProfileData | null> {
+  const data = await fetchJsonWithLimit(url, timeoutMs, externalSignal);
+  if (data === null) return null;
+  return mergeRemotePayload(base, data);
+}
+
+export async function fetchRemoteGitHubStats(
+  expectedUsername: string,
+  url = REMOTE_GITHUB_STATS_URL,
+  timeoutMs = 3000,
+  externalSignal?: AbortSignal
+): Promise<GitHubStatsSnapshot | null> {
+  const data = await fetchJsonWithLimit(url, timeoutMs, externalSignal);
+  if (data === null) return null;
+  return parseGitHubStatsSnapshot(data, expectedUsername);
 }

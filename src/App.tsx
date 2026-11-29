@@ -38,24 +38,6 @@ function getTerminalSize(stdout: NodeJS.WriteStream): { cols: number; rows: numb
   };
 }
 
-function skillsNeedScroll(
-  profile: ProfileData,
-  viewportWidth: number,
-  viewportHeight: number
-): boolean {
-  if (viewportWidth >= 96 && viewportHeight >= 20) return false;
-  const totalLines =
-    profile.skills.reduce((sum, g) => sum + 1 + g.items.length, 0) +
-    Math.max(0, profile.skills.length - 1);
-  const windowSize = Math.max(4, viewportHeight - 2);
-  return totalLines > windowSize;
-}
-
-function achievementsNeedScroll(profile: ProfileData, viewportHeight: number): boolean {
-  const availableRows = Math.max(4, viewportHeight - 2);
-  return profile.achievements.length > availableRows;
-}
-
 export const App: React.FC<AppProps> = ({
   initialTheme = 'cyber-zen',
   skipBoot = false,
@@ -69,6 +51,9 @@ export const App: React.FC<AppProps> = ({
   const [themeId, setThemeId] = useState<ThemeId>(initialTheme);
   const [activeTab, setActiveTab] = useState(0);
   const [focusArea, setFocusArea] = useState<FocusArea>('nav');
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(
+    () => PROFILE.projects[0]?.id ?? 'dropthing'
+  );
   const [shellLocked, setShellLocked] = useState(false);
   const [dims, setDims] = useState(() => getTerminalSize(stdout));
 
@@ -114,18 +99,21 @@ export const App: React.FC<AppProps> = ({
     return next;
   };
 
-  const verticalPad = dims.rows >= 28 ? 1 : 0;
+  const verticalPad = dims.rows >= 28 && activeTab !== 1 && activeTab !== 3 ? 1 : 0;
   const viewportWidth = dims.cols - 28;
-  const viewportHeight = dims.rows - 11 - verticalPad * 2;
+  const viewportHeight = dims.rows - 10 - verticalPad * 2;
 
-  const currentTabFocusable =
-    activeTab === 2 ||
-    (activeTab === 1 && skillsNeedScroll(profile, viewportWidth, viewportHeight)) ||
-    (activeTab === 3 && achievementsNeedScroll(profile, viewportHeight));
+  const currentTabFocusable = activeTab === 1 || activeTab === 2 || activeTab === 3;
 
   const selectTab = (nextTab: number) => {
     setActiveTab(nextTab);
     setFocusArea('nav');
+  };
+
+  const jumpToProject = (projectId: string) => {
+    setSelectedProjectId(projectId);
+    setActiveTab(2);
+    setFocusArea('content');
   };
 
   useInput(
@@ -164,13 +152,13 @@ export const App: React.FC<AppProps> = ({
           selectTab((activeTab + 1) % TABS.length);
           return;
         }
-        if (input >= '1' && input <= '6') {
+        if (activeTab !== 1 && input >= '1' && input <= '6') {
           selectTab(Number(input) - 1);
         }
         return;
       }
 
-      if (key.return || key.rightArrow) {
+      if (key.return || key.rightArrow || input === 'l') {
         if (activeTab === 5) {
           setFocusArea('content');
           setShellLocked(true);
@@ -238,18 +226,26 @@ export const App: React.FC<AppProps> = ({
   const modeBadge = shellLocked
     ? 'MODE: SHELL'
     : focusArea === 'content'
-      ? activeTab === 2
-        ? 'MODE: PROJECTS'
-        : 'MODE: FOCUS'
+      ? activeTab === 1
+        ? 'MODE: SKILLS'
+        : activeTab === 2
+          ? 'MODE: PROJECTS'
+          : activeTab === 3
+            ? 'MODE: MILESTONES'
+            : 'MODE: FOCUS'
       : 'MODE: NAV';
 
   const shortcutHint = shellLocked
     ? '[Esc] Nav Mode • [Tab] Complete • [Ctrl+C] Quit'
     : focusArea === 'content'
-      ? activeTab === 2
-        ? '[↑↓] Pick • [Enter] Repo • [Ctrl+Enter/l] Live • [Esc/←] Back'
-        : '[↑↓/jk] Scroll • [Esc/←] Back to Nav • [t] Theme • [q] Quit'
-      : '[↑↓/1-6] Tabs • [Enter/→] Open • [t] Theme • [/] Shell • [q] Quit';
+      ? activeTab === 1
+        ? '[↑↓] Pick • [1-3/Enter] Project • [Esc/←] Nav • [q] Quit'
+        : activeTab === 2
+          ? '[↑↓] Pick • [Enter/o] Repo • [l] Live • [Esc/←] Back'
+          : activeTab === 3
+            ? '[↑↓] Pick • [Enter/o] Cert • [f] Folder • [Esc/←] Nav'
+            : '[↑↓/jk] Scroll • [Esc/←] Back to Nav • [t] Theme • [q] Quit'
+      : '[↑↓/1-6] Nav • [Enter/→] Open • [t] Theme • [/] Shell • [q] Quit';
 
   return (
     <Box flexDirection="column" height={dims.rows - 1} paddingX={1}>
@@ -262,7 +258,7 @@ export const App: React.FC<AppProps> = ({
       >
         <Box flexShrink={0} justifyContent="space-between">
           <Text color={theme.primary} bold>
-            ◈ ZEN-FOLIO // AKSHIT
+            ❯_ shell://zen-folio/akshit
           </Text>
           <Text color={theme.accent} bold>
             THEME: {theme.name}
@@ -332,6 +328,7 @@ export const App: React.FC<AppProps> = ({
               viewportWidth={viewportWidth}
               viewportHeight={viewportHeight}
               isActive={contentFocused}
+              onJumpToProject={jumpToProject}
             />
           )}
           {activeTab === 2 && (
@@ -341,12 +338,15 @@ export const App: React.FC<AppProps> = ({
               viewportWidth={viewportWidth}
               viewportHeight={viewportHeight}
               isFocused={contentFocused}
+              selectedProjectId={selectedProjectId}
+              onSelectProjectId={setSelectedProjectId}
             />
           )}
           {activeTab === 3 && (
             <AchievementsView
               profile={profile}
               theme={theme}
+              viewportWidth={viewportWidth}
               viewportHeight={viewportHeight}
               isActive={contentFocused}
             />
@@ -382,13 +382,6 @@ export const App: React.FC<AppProps> = ({
         paddingX={1}
         flexDirection="column"
       >
-        <Box flexShrink={0}>
-          <Text color={theme.success}>● ONLINE</Text>
-          <Text color={theme.muted} wrap="truncate-end">
-            {' '}
-            │ shell: zen-folio │ entropy: filtered │ zero noise.
-          </Text>
-        </Box>
         <Box flexShrink={0} justifyContent="space-between" gap={1}>
           <Text color={theme.muted} wrap="truncate-end">
             {shortcutHint}

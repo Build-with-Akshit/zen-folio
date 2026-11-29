@@ -1,26 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { safeOpenUrl, sanitizeText } from '../remote.js';
-import type { ProfileData, Theme } from '../types.js';
+import { fetchRemoteGitHubStats, safeOpenUrl } from '../remote.js';
+import type { GitHubRepoSummary, ProfileData, Theme } from '../types.js';
 
-interface RepoSummary {
-  name: string;
-  stars: number;
-  language: string | null;
-  fork: boolean;
-}
-
-interface GitHubStats {
+interface GitHubDisplayStats {
   publicRepos: number;
   followers: number;
   following: number;
-  repos: RepoSummary[];
+  repos: GitHubRepoSummary[];
+  updatedAtLabel: string;
 }
 
 type FetchState =
   | { status: 'loading' }
-  | { status: 'ready'; data: GitHubStats }
-  | { status: 'offline'; reason: string };
+  | { status: 'ready'; data: GitHubDisplayStats }
+  | { status: 'unavailable' };
 
 interface GitHubViewProps {
   profile: ProfileData;
@@ -29,13 +23,33 @@ interface GitHubViewProps {
   isActive: boolean;
 }
 
+const SESSION_CACHE_TTL_MS = 5 * 60 * 1000;
+const sessionCache = new Map<string, { stats: GitHubDisplayStats; cachedAt: number }>();
+
+function formatSnapshotTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'cached';
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const min = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${min} UTC`;
+}
+
 export const GitHubView: React.FC<GitHubViewProps> = ({
   profile,
   theme,
   viewportHeight,
   isActive,
 }) => {
-  const [state, setState] = useState<FetchState>({ status: 'loading' });
+  const [state, setState] = useState<FetchState>(() => {
+    const cached = sessionCache.get(profile.githubUsername);
+    if (cached && Date.now() - cached.cachedAt < SESSION_CACHE_TTL_MS) {
+      return { status: 'ready', data: cached.stats };
+    }
+    return { status: 'loading' };
+  });
   const [refreshTick, setRefreshTick] = useState(0);
   const [actionMsg, setActionMsg] = useState('');
 
@@ -46,79 +60,46 @@ export const GitHubView: React.FC<GitHubViewProps> = ({
   }, []);
 
   useEffect(() => {
+    const forceRefresh = refreshTick > 0;
+    const cached = sessionCache.get(profile.githubUsername);
+    if (!forceRefresh && cached && Date.now() - cached.cachedAt < SESSION_CACHE_TTL_MS) {
+      setState({ status: 'ready', data: cached.stats });
+      return;
+    }
+
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
+    const timeout = setTimeout(() => controller.abort(), 3500);
     let cancelled = false;
 
     async function load(): Promise<void> {
-      try {
-        const headers = {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'zen-folio-akshit',
-        };
-        const username = encodeURIComponent(profile.githubUsername);
-        const [userRes, reposRes] = await Promise.all([
-          fetch(`https://api.github.com/users/${username}`, {
-            headers,
-            signal: controller.signal,
-          }),
-          fetch(`https://api.github.com/users/${username}/repos?sort=updated&per_page=8`, {
-            headers,
-            signal: controller.signal,
-          }),
-        ]);
+      const snap = await fetchRemoteGitHubStats(
+        profile.githubUsername,
+        undefined,
+        3000,
+        controller.signal
+      );
 
-        if (!userRes.ok || !reposRes.ok) {
-          const reason =
-            userRes.status === 403 || reposRes.status === 403
-              ? 'GitHub API rate limit reached'
-              : `GitHub API returned HTTP ${userRes.ok ? reposRes.status : userRes.status}`;
-          if (!cancelled) setState({ status: 'offline', reason });
-          return;
-        }
-
-        const userJson = (await userRes.json()) as Record<string, unknown>;
-        const reposJson = (await reposRes.json()) as unknown;
-        const repoList: RepoSummary[] = Array.isArray(reposJson)
-          ? reposJson
-              .filter(
-                (r): r is Record<string, unknown> => typeof r === 'object' && r !== null
-              )
-              .map((r) => ({
-                name: sanitizeText(r.name) || 'unknown',
-                stars: typeof r.stargazers_count === 'number' ? r.stargazers_count : 0,
-                language: r.language ? sanitizeText(r.language) : null,
-                fork: Boolean(r.fork),
-              }))
-          : [];
-
-        const sorted = [...repoList].sort((a, b) => Number(a.fork) - Number(b.fork));
-
-        if (!cancelled) {
-          setState({
-            status: 'ready',
-            data: {
-              publicRepos:
-                typeof userJson.public_repos === 'number' ? userJson.public_repos : 0,
-              followers: typeof userJson.followers === 'number' ? userJson.followers : 0,
-              following: typeof userJson.following === 'number' ? userJson.following : 0,
-              repos: sorted,
-            },
-          });
-        }
-      } catch {
-        if (!cancelled) {
-          setState({
-            status: 'offline',
-            reason: 'Network offline or request timed out',
-          });
-        }
-      } finally {
-        clearTimeout(timeout);
+      if (cancelled) return;
+      if (!snap) {
+        setState({ status: 'unavailable' });
+        return;
       }
+
+      const displayStats: GitHubDisplayStats = {
+        publicRepos: snap.publicRepos,
+        followers: snap.followers,
+        following: snap.following,
+        repos: snap.repos,
+        updatedAtLabel: formatSnapshotTime(snap.updatedAt),
+      };
+      sessionCache.set(profile.githubUsername, {
+        stats: displayStats,
+        cachedAt: Date.now(),
+      });
+      setState({ status: 'ready', data: displayStats });
     }
 
-    void load();
+    void load().finally(() => clearTimeout(timeout));
 
     return () => {
       cancelled = true;
@@ -143,26 +124,22 @@ export const GitHubView: React.FC<GitHubViewProps> = ({
     { isActive }
   );
 
-  const maxRepos = viewportHeight < 14 ? 4 : 6;
-
   if (state.status === 'loading') {
     return (
       <Box flexDirection="column" gap={1}>
         <Text color={theme.primary} bold>
-          GITHUB // LIVE TELEMETRY (@{profile.githubUsername})
+          GITHUB // TELEMETRY (@{profile.githubUsername})
         </Text>
-        <Text color={theme.accent}>
-          Fetching live stats from api.github.com...
-        </Text>
+        <Text color={theme.accent}>Fetching GitHub stats snapshot...</Text>
       </Box>
     );
   }
 
-  if (state.status === 'offline') {
+  if (state.status === 'unavailable') {
     return (
       <Box flexDirection="column" gap={1}>
         <Text color={theme.primary} bold>
-          GITHUB // LIVE TELEMETRY (@{profile.githubUsername})
+          GITHUB // TELEMETRY (@{profile.githubUsername})
         </Text>
         <Box
           borderStyle="round"
@@ -171,13 +148,10 @@ export const GitHubView: React.FC<GitHubViewProps> = ({
           flexDirection="column"
         >
           <Text color={theme.danger} bold>
-            Currently offline — {state.reason}
-          </Text>
-          <Text color={theme.text}>
-            Visit {profile.links.github} directly.
+            GitHub stats unavailable. Visit github.com/{profile.githubUsername}
           </Text>
         </Box>
-        <Text color={theme.muted}>[r] Retry fetch • [o] Open GitHub in browser</Text>
+        <Text color={theme.muted}>[r] Retry snapshot • [o] Open GitHub in browser</Text>
         {actionMsg && <Text color={theme.success}>✓ {actionMsg}</Text>}
       </Box>
     );
@@ -187,11 +161,13 @@ export const GitHubView: React.FC<GitHubViewProps> = ({
 
   return (
     <Box flexDirection="column">
-      <Box justifyContent="space-between">
+      <Box justifyContent="space-between" gap={1}>
         <Text color={theme.primary} bold>
           GITHUB // @{profile.githubUsername}
         </Text>
-        <Text color={theme.muted}>[r] Refresh • [o] Open</Text>
+        <Box flexShrink={0}>
+          <Text color={theme.muted}>[r] Refresh • [o] Open</Text>
+        </Box>
       </Box>
 
       <Box flexDirection="row" gap={1} marginTop={viewportHeight < 14 ? 0 : 1}>
@@ -213,14 +189,16 @@ export const GitHubView: React.FC<GitHubViewProps> = ({
       </Box>
 
       <Box flexDirection="column" marginTop={viewportHeight < 14 ? 0 : 1}>
-        <Text color={theme.secondary} bold>
-          Recent Repositories:
-        </Text>
-        {data.repos.slice(0, maxRepos).map((repo) => (
-          <Text key={repo.name} color={theme.text} wrap="truncate-end">
+        <Box justifyContent="space-between" gap={1}>
+          <Text color={theme.secondary} bold>
+            Recent Repositories:
+          </Text>
+          <Text color={theme.muted}>snapshot • {data.updatedAtLabel}</Text>
+        </Box>
+        {data.repos.slice(0, 4).map((repo) => (
+          <Text key={repo.name} color={theme.text}>
             • <Text color={theme.primary}>{repo.name}</Text> — ★ {repo.stars} (
-            {repo.language ?? 'Docs'}
-            {repo.fork ? ', fork' : ''})
+            {repo.language ?? 'Docs'})
           </Text>
         ))}
       </Box>
