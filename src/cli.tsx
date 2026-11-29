@@ -9,6 +9,8 @@ const VERSION = typeof __CLI_VERSION__ !== 'undefined' ? __CLI_VERSION__ : '1.0.
 
 const ENTER_ALT_SCREEN = '\x1b[?1049h';
 const EXIT_ALT_SCREEN = '\x1b[?1049l';
+const SAVE_AND_DISABLE_ALT_SCROLL = '\x1b[?1007s\x1b[?1007l';
+const RESTORE_ALT_SCROLL = '\x1b[?1007h\x1b[?1007r';
 const HIDE_CURSOR = '\x1b[?25l';
 const SHOW_CURSOR = '\x1b[?25h';
 const CLEAR_HOME = '\x1b[2J\x1b[H';
@@ -88,7 +90,7 @@ function restoreTerminal(): void {
     }
   }
 
-  process.stdout.write(SHOW_CURSOR + EXIT_ALT_SCREEN);
+  process.stdout.write(RESTORE_ALT_SCROLL + SHOW_CURSOR + EXIT_ALT_SCREEN);
 }
 
 function handleExitSignal(): void {
@@ -146,7 +148,9 @@ async function main(): Promise<void> {
   });
 
   enteredAltScreen = true;
-  process.stdout.write(ENTER_ALT_SCREEN + HIDE_CURSOR + CLEAR_HOME);
+  process.stdout.write(
+    ENTER_ALT_SCREEN + SAVE_AND_DISABLE_ALT_SCROLL + HIDE_CURSOR + CLEAR_HOME
+  );
 
   try {
     appInstance = render(

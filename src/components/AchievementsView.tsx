@@ -6,7 +6,7 @@ import {
   sanitizeHttpsUrl,
   sanitizeText,
 } from '../remote.js';
-import { displayWidth, padEndDisplay, wrapTextLines } from '../textWrap.js';
+import { displayWidth, wrapTextLines } from '../textWrap.js';
 import type { ProfileData, Theme } from '../types.js';
 
 interface AchievementsViewProps {
@@ -28,13 +28,20 @@ function formatListDate(cleanDate: string, maxCols: number): string {
   return cleanDate.slice(0, maxCols);
 }
 
+function padStartDisplay(text: string, targetWidth: number): string {
+  const pad = Math.max(0, targetWidth - displayWidth(text));
+  return pad > 0 ? ' '.repeat(pad) + text : text;
+}
+
 interface MilestoneRow {
   key: string;
   itemIndex: number;
   isHead: boolean;
+  indexLabel?: string;
   dateCol?: string;
-  hasDate?: boolean;
+  hasUrl?: boolean;
   text: string;
+  showLinkBadge?: boolean;
 }
 
 export const AchievementsView: React.FC<AchievementsViewProps> = ({
@@ -61,86 +68,108 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
   }, [isActive]);
 
   const dateWidth = 11;
-  // Prefix width on head row: "▶ [17 Oct 2026] " (16 chars)
-  const prefixWidth = 2 + 1 + dateWidth + 2;
-  const contIndent = ' '.repeat(prefixWidth);
+  // Head format: "▶ 01 17 Oct 2026 │ " (19 cols)
+  const prefixWidth = 5 + dateWidth + 3;
+  const contIndent = ' '.repeat(prefixWidth - 3) + ' │ ';
+  const maxLineW = Math.max(24, viewportWidth - 1);
+  const allowRowBadge = viewportWidth >= 70;
 
   const listRows = useMemo<MilestoneRow[]>(() => {
     const rows: MilestoneRow[] = [];
-    const maxLineW = Math.max(24, viewportWidth - 1);
-    const titleFirstW = Math.max(12, maxLineW - prefixWidth);
-    const titleContW = Math.max(12, maxLineW - prefixWidth);
+    const titleMaxW = Math.max(12, maxLineW - prefixWidth - (allowRowBadge ? 4 : 0));
 
     items.forEach((item, itemIndex) => {
       const cleanTitle = sanitizeText(item.title) || 'Milestone';
       const cleanDate = sanitizeText(item.date);
-      const dateCol = padEndDisplay(formatListDate(cleanDate, dateWidth), dateWidth);
-      const wrapped = wrapTextLines(cleanTitle, titleFirstW, titleContW);
+      const hasUrl = Boolean(sanitizeHttpsUrl(item.url));
+      const indexLabel = String(itemIndex + 1).padStart(2, '0');
+      const dateCol = padStartDisplay(formatListDate(cleanDate, dateWidth), dateWidth);
+      const wrapped = wrapTextLines(cleanTitle, titleMaxW, titleMaxW);
 
       wrapped.forEach((line, lineIdx) => {
+        const isHead = lineIdx === 0;
+        const showLinkBadge =
+          allowRowBadge &&
+          hasUrl &&
+          isHead &&
+          prefixWidth + displayWidth(line) + 4 <= maxLineW;
+
         rows.push({
           key: `ms-${itemIndex}-${lineIdx}`,
           itemIndex,
-          isHead: lineIdx === 0,
-          ...(lineIdx === 0 ? { dateCol, hasDate: Boolean(cleanDate) } : {}),
-          text: lineIdx === 0 ? line : contIndent + line,
+          isHead,
+          ...(isHead ? { indexLabel, dateCol, hasUrl } : {}),
+          showLinkBadge,
+          text: isHead ? line : contIndent + line,
         });
       });
     });
 
     return rows;
-  }, [items, viewportWidth, prefixWidth, contIndent]);
+  }, [items, maxLineW, prefixWidth, contIndent, allowRowBadge]);
 
   const inspectorInnerW = Math.max(24, viewportWidth - 4);
-  const compact = viewportHeight <= 13;
+  const compact = viewportHeight <= 14;
+  const spacious = viewportHeight >= 22;
+  const folderUrl = sanitizeHttpsUrl(profile.links.certificates);
 
   const inspectorLayout = useMemo(() => {
     if (!selectedItem) {
       return {
         titleLines: ['No milestones configured'],
-        certLines: [''],
+        fileLines: [''],
+        vaultLines: [] as string[],
         dateLabel: '',
       };
     }
 
+    const slotPrefix = `[${String(safeSelectedIdx + 1).padStart(2, '0')}] `;
     const cleanTitle = sanitizeText(selectedItem.title) || 'Milestone';
-    const cleanDate = sanitizeText(selectedItem.date);
-    const dateBadge = cleanDate ? `[${cleanDate}]` : '[Undated]';
-    const rightSpace = compact ? 0 : dateBadge.length + 2;
+    const cleanDate = sanitizeText(selectedItem.date) || 'Undated';
+    const rightSpace = compact ? 0 : displayWidth(cleanDate) + 4;
     const titleLines = wrapTextLines(
-      cleanTitle,
+      `${slotPrefix}${cleanTitle}`,
       Math.max(12, inspectorInnerW - rightSpace),
       Math.max(12, inspectorInnerW)
     );
 
     const certUrl = sanitizeHttpsUrl(selectedItem.url);
     const certText = certUrl ?? 'No certificate link attached';
-    const certPrefix = 'Cert: ';
-    const certLines = wrapTextLines(
+    const filePrefix = 'File  ▸ ';
+    const fileLines = wrapTextLines(
       certText,
-      Math.max(12, inspectorInnerW - certPrefix.length),
+      Math.max(12, inspectorInnerW - filePrefix.length),
       Math.max(12, inspectorInnerW - 2)
     );
 
-    return { titleLines, certLines, dateLabel: dateBadge };
-  }, [selectedItem, inspectorInnerW, compact]);
+    const vaultLines =
+      spacious && folderUrl
+        ? wrapTextLines(
+            folderUrl,
+            Math.max(12, inspectorInnerW - 8),
+            Math.max(12, inspectorInnerW - 2)
+          )
+        : [];
 
-  const bottomText = statusMsg
-    ? `${statusIsError ? '✗' : '✓'} ${statusMsg}`
-    : compact
-      ? `[f] All certs folder • [Enter/o] Open cert`
-      : `[f] Open all certificates folder • [Enter/o] Open selected cert`;
-  const bottomLines = useMemo(
-    () => wrapTextLines(bottomText, Math.max(20, viewportWidth - 1)),
-    [bottomText, viewportWidth]
+    return { titleLines, fileLines, vaultLines, dateLabel: cleanDate };
+  }, [selectedItem, safeSelectedIdx, inspectorInnerW, compact, spacious, folderUrl]);
+
+  const statusText = statusMsg ? `${statusIsError ? '✗' : '✓'} ${statusMsg}` : '';
+  const statusLines = useMemo(
+    () => (statusText ? wrapTextLines(statusText, Math.max(20, viewportWidth - 1)) : []),
+    [statusText, viewportWidth]
   );
 
+  const dividerRows = compact ? 0 : 1;
+  const gapRows = spacious ? 1 : 0;
   const inspectorTotalRows =
-    2 + inspectorLayout.titleLines.length + inspectorLayout.certLines.length;
-  // Reserve 1 header row + inspector height + bottom folder/status line(s).
+    2 +
+    inspectorLayout.titleLines.length +
+    inspectorLayout.fileLines.length +
+    inspectorLayout.vaultLines.length;
   const listWindowSize = Math.max(
     2,
-    viewportHeight - 1 - inspectorTotalRows - bottomLines.length
+    viewportHeight - 1 - dividerRows - gapRows - inspectorTotalRows - statusLines.length
   );
   const maxOffset = Math.max(0, listRows.length - listWindowSize);
   const needsScroll = maxOffset > 0;
@@ -235,12 +264,14 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
     : listRows;
 
   const headerTitle =
-    viewportWidth >= 66 ? 'ACHIEVEMENTS & CERTIFICATIONS' : 'MILESTONES & CERTS';
-  const headerRight = needsScroll
-    ? `[↑↓] ${safeSelectedIdx + 1}/${items.length} • [f] Folder`
-    : isActive
+    viewportWidth >= 66 ? 'ACHIEVEMENTS & CERTIFICATIONS' : 'MILESTONES';
+  const headerHint = isActive
+    ? viewportWidth >= 60
       ? '[↑↓] Pick • [Enter/o] Cert • [f] Folder'
-      : '[Enter/→/l] Browse certs';
+      : `[↑↓] ${safeSelectedIdx + 1}/${items.length} • [o] Cert • [f] Dir`
+    : viewportWidth >= 60
+      ? `[Enter/→] Browse • ${items.length} certs`
+      : '[Enter/→] Browse';
 
   return (
     <Box flexDirection="column" flexGrow={1} justifyContent="space-between">
@@ -249,26 +280,38 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
           <Text color={theme.primary} bold>
             {headerTitle}
           </Text>
-          <Text color={isActive ? theme.accent : theme.muted}>{headerRight}</Text>
+          <Text color={isActive ? theme.accent : theme.muted}>
+            {headerHint}
+          </Text>
         </Box>
 
-        <Box flexDirection="column">
+        {!compact && (
+          <Text color={theme.muted}>{'─'.repeat(Math.max(10, viewportWidth))}</Text>
+        )}
+
+        <Box flexDirection="column" marginTop={spacious ? 1 : 0}>
           {visibleRows.map((row) => {
             const selected = isActive && row.itemIndex === safeSelectedIdx;
             if (row.isHead) {
               return (
-                <Text key={row.key}>
-                  <Text color={selected ? theme.accent : theme.text} bold={selected}>
-                    {selected ? '▶ ' : '  '}
+                <Box key={row.key} justifyContent="space-between">
+                  <Text>
+                    <Text color={selected ? theme.accent : theme.muted} bold={selected}>
+                      {selected ? '▶ ' : '  '}
+                      {row.indexLabel}{' '}
+                    </Text>
+                    <Text color={selected ? theme.accent : theme.secondary} bold={selected}>
+                      {row.dateCol}
+                    </Text>
+                    <Text color={theme.muted}> │ </Text>
+                    <Text color={selected ? theme.primary : theme.text} bold={selected}>
+                      {row.text}
+                    </Text>
                   </Text>
-                  <Text color={row.hasDate ? theme.accent : theme.muted} bold>
-                    [{row.dateCol}]
-                  </Text>
-                  <Text color={selected ? theme.primary : theme.text} bold={selected}>
-                    {' '}
-                    {row.text}
-                  </Text>
-                </Text>
+                  {row.showLinkBadge && (
+                    <Text color={selected ? theme.accent : theme.muted}>[↗]</Text>
+                  )}
+                </Box>
               );
             }
 
@@ -295,7 +338,9 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                   {line}
                 </Text>
                 {!compact && (
-                  <Text color={theme.secondary}>{inspectorLayout.dateLabel}</Text>
+                  <Text color={theme.success} bold>
+                    {inspectorLayout.dateLabel}
+                  </Text>
                 )}
               </Box>
             ) : (
@@ -305,12 +350,27 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
             )
           )}
 
-          {inspectorLayout.certLines.map((line, i) => (
-            <Text key={`c-${i}`} color={theme.primary}>
+          {inspectorLayout.fileLines.map((line, i) => (
+            <Text key={`f-${i}`} color={theme.primary}>
               {i === 0 ? (
                 <>
                   <Text color={theme.secondary} bold>
-                    Cert:{' '}
+                    File  ▸{' '}
+                  </Text>
+                  {line}
+                </>
+              ) : (
+                `  ${line}`
+              )}
+            </Text>
+          ))}
+
+          {inspectorLayout.vaultLines.map((line, i) => (
+            <Text key={`v-${i}`} color={theme.muted}>
+              {i === 0 ? (
+                <>
+                  <Text color={theme.secondary} bold>
+                    Vault ▸{' '}
                   </Text>
                   {line}
                 </>
@@ -321,11 +381,8 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
           ))}
         </Box>
 
-        {bottomLines.map((line, i) => (
-          <Text
-            key={`b-${i}`}
-            color={statusMsg ? (statusIsError ? theme.danger : theme.success) : theme.muted}
-          >
+        {statusLines.map((line, i) => (
+          <Text key={`s-${i}`} color={statusIsError ? theme.danger : theme.success}>
             {line}
           </Text>
         ))}

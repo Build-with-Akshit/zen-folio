@@ -243,7 +243,7 @@ export const App: React.FC<AppProps> = ({
         : activeTab === 2
           ? '[↑↓] Pick • [Enter/o] Repo • [l] Live • [Esc/←] Back'
           : activeTab === 3
-            ? '[↑↓] Pick • [Enter/o] Cert • [f] Folder • [Esc/←] Nav'
+            ? '[Esc/←] Nav • [Tab] Switch Tab • [t] Theme • [q] Quit'
             : '[↑↓/jk] Scroll • [Esc/←] Back to Nav • [t] Theme • [q] Quit'
       : '[↑↓/1-6] Nav • [Enter/→] Open • [t] Theme • [/] Shell • [q] Quit';
 
