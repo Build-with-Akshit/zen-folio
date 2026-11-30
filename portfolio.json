@@ -125,6 +125,11 @@
       "url": "https://drive.google.com/file/d/1-ErjhlloEZtQI99AXAqOPtEPSPU2DQIe/"
     },
     {
+      "title": "Unlox Ambassador Certificate",
+      "date": "3 Jul 2026",
+      "url": "https://drive.google.com/file/d/1Jve99KAp4zP7sEpqCg3LrZM5BTkSc0At/"
+    },
+    {
       "title": "Artificial General Intelligence",
       "date": "2 Jul 2026",
       "url": "https://drive.google.com/file/d/1O16RXqKavu5VPL70JfJWppnercf7tiWm/"
@@ -140,16 +145,6 @@
       "url": "https://drive.google.com/file/d/1AvWLM0ISJfRK8py57Q_2KEj243wW0dM8/"
     },
     {
-      "title": "Google Cloud Study Jams 2025",
-      "date": "2025",
-      "url": "https://drive.google.com/file/d/163slvvJ1e09CI0ino5K7uIZYHYFkonDV/"
-    },
-    {
-      "title": "Soldering Appreciation Certificate",
-      "date": "18 Sep 2025",
-      "url": "https://drive.google.com/file/d/1mhbOqmkY2TGQjRpvyKcagaK9SC6doJtV/"
-    },
-    {
       "title": "Snapchat Lens Studio Workshop — Completion",
       "date": "Mar 2026",
       "url": "https://drive.google.com/file/d/1KR2ZsEB3mbEITuGYl_JXOZwEWNSHgzKs/"
@@ -160,14 +155,19 @@
       "url": "https://drive.google.com/file/d/1iWkD5aRg6LavU9Dd8aC41D5DRPb0PjI3/"
     },
     {
-      "title": "Unlox Ambassador Certificate",
-      "date": "3 Jul 2026",
-      "url": "https://drive.google.com/file/d/1Jve99KAp4zP7sEpqCg3LrZM5BTkSc0At/"
-    },
-    {
       "title": "Kaggle Python Certificate",
       "date": "5 Nov 2025",
       "url": "https://drive.google.com/file/d/1S2qIrs27JEwAtZCTs8tw-qspKHFF6Wnf/"
+    },
+    {
+      "title": "Soldering Appreciation Certificate",
+      "date": "18 Sep 2025",
+      "url": "https://drive.google.com/file/d/1mhbOqmkY2TGQjRpvyKcagaK9SC6doJtV/"
+    },
+    {
+      "title": "Google Cloud Study Jams 2025",
+      "date": "2025",
+      "url": "https://drive.google.com/file/d/163slvvJ1e09CI0ino5K7uIZYHYFkonDV/"
     }
   ]
 }

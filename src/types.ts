@@ -91,6 +91,7 @@ export interface CliOptions {
   theme: ThemeId;
   skipBoot: boolean;
   noAnim: boolean;
+  noMouse: boolean;
 }
 
 export interface GitHubRepoSummary {

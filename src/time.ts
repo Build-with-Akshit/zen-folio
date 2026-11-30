@@ -124,3 +124,72 @@ export function getMonthShortName(dateIso: string): string {
   const d = new Date(ms);
   return MONTH_NAMES[d.getUTCMonth()] ?? '';
 }
+
+const MONTH_INDEX: Record<string, number> = {
+  jan: 0,
+  feb: 1,
+  mar: 2,
+  apr: 3,
+  may: 4,
+  jun: 5,
+  jul: 6,
+  aug: 7,
+  sep: 8,
+  oct: 9,
+  nov: 10,
+  dec: 11,
+};
+
+/**
+ * Parse human milestone date strings ("17 Oct 2026", "Mar 2026", "2025",
+ * "18 Nov 2025 – 18 Nov 2029") into UTC ms (using start/issue date for ranges)
+ * for descending chronological sorting.
+ */
+export function parseAchievementDateMs(rawDate: string | undefined): number {
+  if (!rawDate) return 0;
+  const startPart = rawDate.split(/[–—]|(?:\s+-\s+)/)[0]?.trim() ?? '';
+  if (!startPart) return 0;
+
+  // DD Mon YYYY (e.g. "17 Oct 2026")
+  const dmy = /^(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})$/.exec(startPart);
+  if (dmy) {
+    const mon = MONTH_INDEX[dmy[2]!.slice(0, 3).toLowerCase()];
+    if (mon !== undefined) {
+      return Date.UTC(Number(dmy[3]), mon, Number(dmy[1]));
+    }
+  }
+
+  // Mon DD, YYYY (e.g. "Oct 17, 2026")
+  const mdy = /^([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})$/.exec(startPart);
+  if (mdy) {
+    const mon = MONTH_INDEX[mdy[1]!.slice(0, 3).toLowerCase()];
+    if (mon !== undefined) {
+      return Date.UTC(Number(mdy[3]), mon, Number(mdy[2]));
+    }
+  }
+
+  // Mon YYYY (e.g. "Mar 2026")
+  const my = /^([A-Za-z]{3,9})\s+(\d{4})$/.exec(startPart);
+  if (my) {
+    const mon = MONTH_INDEX[my[1]!.slice(0, 3).toLowerCase()];
+    if (mon !== undefined) {
+      return Date.UTC(Number(my[2]), mon, 1);
+    }
+  }
+
+  // YYYY (e.g. "2025")
+  const yr = /^(\d{4})$/.exec(startPart);
+  if (yr) {
+    return Date.UTC(Number(yr[1]), 0, 1);
+  }
+
+  const parsed = Date.parse(startPart);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+export function sortAchievementsByDateDesc<T extends { date?: string }>(items: readonly T[]): T[] {
+  return items
+    .map((item, idx) => ({ item, idx, ts: parseAchievementDateMs(item.date) }))
+    .sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : a.idx - b.idx))
+    .map((entry) => entry.item);
+}

@@ -1,6 +1,10 @@
 import React from 'react';
 import { render, type Instance } from 'ink';
 import { App } from './App.js';
+import {
+  createMouseStdinController,
+  type MouseStdinController,
+} from './mouseInput.js';
 import type { CliOptions } from './types.js';
 
 declare const __CLI_VERSION__: string | undefined;
@@ -26,6 +30,7 @@ function parseArgs(argv: string[]): ParseResult {
     theme: 'cyber-zen',
     skipBoot: false,
     noAnim: false,
+    noMouse: false,
   };
 
   for (const arg of argv) {
@@ -51,6 +56,9 @@ function parseArgs(argv: string[]): ParseResult {
       case '--no-anim':
         options.noAnim = true;
         break;
+      case '--no-mouse':
+        options.noMouse = true;
+        break;
       default:
         return { action: 'error', message: `Unknown option: ${arg}` };
     }
@@ -72,6 +80,7 @@ function printHelp(): void {
       '  --breach      Use Breach red-team theme',
       '  --no-boot     Skip startup boot sequence',
       '  --no-anim     Disable Overview animations and live uptime ticker',
+      '  --no-mouse    Disable mouse wheel reporting in Shell tab',
       '  -v, --version Print package version',
       '  -h, --help    Show this help message',
       '',
@@ -82,10 +91,13 @@ function printHelp(): void {
 let enteredAltScreen = false;
 let terminalRestored = false;
 let appInstance: Instance | undefined;
+let mouseController: MouseStdinController | undefined;
 
 function restoreTerminal(): void {
   if (!enteredAltScreen || terminalRestored) return;
   terminalRestored = true;
+
+  mouseController?.dispose();
 
   if (process.stdin.isTTY && process.stdin.isRaw) {
     try {
@@ -157,14 +169,22 @@ async function main(): Promise<void> {
     ENTER_ALT_SCREEN + SAVE_AND_DISABLE_ALT_SCROLL + HIDE_CURSOR + CLEAR_HOME
   );
 
+  mouseController = createMouseStdinController(
+    process.stdin,
+    process.stdout,
+    !parsed.options.noMouse
+  );
+
   try {
     appInstance = render(
       <App
         initialTheme={parsed.options.theme}
         skipBoot={parsed.options.skipBoot}
         noAnim={parsed.options.noAnim}
+        noMouse={parsed.options.noMouse}
+        mouseController={mouseController}
       />,
-      { exitOnCtrlC: true }
+      { exitOnCtrlC: true, stdin: mouseController.stdin }
     );
     await appInstance.waitUntilExit();
   } finally {

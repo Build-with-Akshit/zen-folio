@@ -7,6 +7,7 @@ import { ProjectsView } from './components/ProjectsView.js';
 import { ShellView } from './components/ShellView.js';
 import { SkillsView } from './components/SkillsView.js';
 import { PROFILE } from './data/profile.js';
+import type { MouseStdinController } from './mouseInput.js';
 import { fetchRemoteGitHubStats, fetchRemoteProfile } from './remote.js';
 import { getNextThemeId, getTheme } from './themes.js';
 import type {
@@ -44,6 +45,8 @@ interface AppProps {
   initialTheme?: ThemeId;
   skipBoot?: boolean;
   noAnim?: boolean;
+  noMouse?: boolean;
+  mouseController?: MouseStdinController;
 }
 
 function getTerminalSize(stdout: NodeJS.WriteStream): { cols: number; rows: number } {
@@ -57,6 +60,8 @@ export const App: React.FC<AppProps> = ({
   initialTheme = 'cyber-zen',
   skipBoot = false,
   noAnim = false,
+  noMouse = false,
+  mouseController,
 }) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
@@ -183,6 +188,18 @@ export const App: React.FC<AppProps> = ({
 
   const currentTabFocusable =
     activeTab === 0 || activeTab === 1 || activeTab === 2 || activeTab === 3;
+  const shellMouseActive =
+    !tooSmall && !booting && !noMouse && activeTab === 4 && shellLocked;
+
+  useEffect(() => {
+    mouseController?.setReportingEnabled(shellMouseActive);
+  }, [mouseController, shellMouseActive]);
+
+  useEffect(() => {
+    return () => {
+      mouseController?.setReportingEnabled(false);
+    };
+  }, [mouseController]);
 
   const selectTab = (nextTab: number) => {
     setActiveTab(nextTab);
@@ -481,8 +498,10 @@ export const App: React.FC<AppProps> = ({
             <ShellView
               profile={profile}
               theme={theme}
+              viewportWidth={viewportWidth}
               viewportHeight={viewportHeight}
               shellLocked={shellLocked}
+              subscribeWheel={mouseController?.subscribeWheel}
               onSwitchTheme={switchTheme}
               onExitShellMode={() => {
                 setShellLocked(false);

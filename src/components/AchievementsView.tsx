@@ -7,6 +7,7 @@ import {
   sanitizeText,
 } from '../remote.js';
 import { displayWidth, wrapTextLines } from '../textWrap.js';
+import { sortAchievementsByDateDesc } from '../time.js';
 import type { ProfileData, Theme } from '../types.js';
 
 interface AchievementsViewProps {
@@ -56,7 +57,10 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
   const [statusMsg, setStatusMsg] = useState('');
   const [statusIsError, setStatusIsError] = useState(false);
 
-  const items = profile.achievements;
+  const items = useMemo(
+    () => sortAchievementsByDateDesc(profile.achievements),
+    [profile.achievements]
+  );
   const safeSelectedIdx = Math.min(selectedIdx, Math.max(0, items.length - 1));
   const selectedItem = items[safeSelectedIdx];
 
