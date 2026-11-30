@@ -20,11 +20,11 @@ const MIN_COLS = 80;
 const MIN_ROWS = 22;
 
 const TABS = [
-  { id: 'home', label: '[1] Home' },
-  { id: 'skills', label: '[2] Skills' },
-  { id: 'projects', label: '[3] Projects' },
-  { id: 'achievements', label: '[4] Milestones' },
-  { id: 'shell', label: '[5] Shell' },
+  { id: 'home', num: '[1]', name: 'Home' },
+  { id: 'skills', num: '[2]', name: 'Skills' },
+  { id: 'projects', num: '[3]', name: 'Projects' },
+  { id: 'achievements', num: '[4]', name: 'Milestones' },
+  { id: 'shell', num: '[5]', name: 'Shell' },
 ] as const;
 
 const STATS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -392,14 +392,22 @@ export const App: React.FC<AppProps> = ({
           <Text color={theme.muted}>{'─'.repeat(17)}</Text>
           {TABS.map((tab, idx) => {
             const isActive = idx === activeTab;
+            if (isActive) {
+              return (
+                <Text
+                  key={tab.id}
+                  backgroundColor={theme.navBg}
+                  color={theme.navActive}
+                  bold
+                >
+                  {`❯ ${tab.num} ${tab.name}`.padEnd(17)}
+                </Text>
+              );
+            }
             return (
-              <Text
-                key={tab.id}
-                color={isActive ? theme.primary : theme.text}
-                bold={isActive}
-              >
-                {isActive ? '❯ ' : '  '}
-                {tab.label}
+              <Text key={tab.id}>
+                <Text color="#6C7086">{`  ${tab.num} `}</Text>
+                <Text color="#CDD6F4">{tab.name}</Text>
               </Text>
             );
           })}

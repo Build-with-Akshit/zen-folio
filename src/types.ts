@@ -11,6 +11,8 @@ export interface Theme {
   danger: string;
   border: string;
   text: string;
+  navActive: string;
+  navBg: string;
 }
 
 export type SkillTag = 'SHIPPED';

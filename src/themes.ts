@@ -14,6 +14,8 @@ export const THEMES: Record<ThemeId, Theme> = {
     danger: 'redBright',
     border: 'cyanBright',
     text: 'white',
+    navActive: '#A6E3A1',
+    navBg: '#313244',
   },
   matrix: {
     id: 'matrix',
@@ -26,6 +28,8 @@ export const THEMES: Record<ThemeId, Theme> = {
     danger: 'red',
     border: 'green',
     text: 'white',
+    navActive: '#FFFFFF',
+    navBg: '#003B00',
   },
   breach: {
     id: 'breach',
@@ -38,6 +42,8 @@ export const THEMES: Record<ThemeId, Theme> = {
     danger: 'redBright',
     border: 'redBright',
     text: 'white',
+    navActive: '#FAB387',
+    navBg: '#3B1D24',
   },
 };
 

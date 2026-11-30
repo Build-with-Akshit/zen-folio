@@ -79,7 +79,7 @@ export const RepoIndex: React.FC<RepoIndexProps> = ({
 
   return (
     <Box width={boxWidth} flexGrow={1} flexDirection="column">
-      <Text color={isFocused ? theme.primary : theme.secondary} bold wrap="truncate-end">
+      <Text color={isFocused ? 'blueBright' : theme.secondary} bold wrap="truncate-end">
         {fitText(boxWidth >= 34 ? 'BUILD INDEX (recent push)' : 'BUILD INDEX', boxWidth, false)}
       </Text>
 

@@ -158,7 +158,7 @@ export const Heatmap: React.FC<HeatmapProps> = ({
 
   return (
     <Box width={boxWidth} flexShrink={0} flexDirection="column">
-      <Text color={isFocused ? theme.primary : theme.secondary} bold wrap="truncate-end">
+      <Text color={isFocused ? 'blueBright' : theme.secondary} bold wrap="truncate-end">
         {fitText(boxWidth >= 34 ? headerLabel : compactHeader, boxWidth, false)}
       </Text>
 
