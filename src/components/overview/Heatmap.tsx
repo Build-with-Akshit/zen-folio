@@ -4,7 +4,8 @@ import { formatCalendarDayLabel, getMonthShortName } from '../../time.js';
 import type { GitHubCalendar, GitHubCalendarWeek, Theme } from '../../types.js';
 import { fitText } from './layout.js';
 
-export const HEATMAP_CHARS = [' ', '░', '▒', '▓', '█'] as const;
+// High-contrast 5-tier glyphs: visible dot '·' on 0-commit days, stepped solid blocks for activity.
+export const HEATMAP_CHARS = ['·', '░', '▒', '▓', '█'] as const;
 const DAY_INDEX_LABELS: Record<number, 'Mon' | 'Wed' | 'Fri'> = {
   1: 'Mon',
   3: 'Wed',
@@ -41,29 +42,54 @@ export function getHeatLevel(count: number, quartiles: HeatmapQuartiles): 0 | 1 
   return 4;
 }
 
-export function buildMonthHeaderRow(weeks: GitHubCalendarWeek[], indentCols: number): string {
-  const cols = new Array(weeks.length).fill(' ');
+export function buildMonthHeaderRow(
+  weeks: GitHubCalendarWeek[],
+  indentCols: number,
+  cellWidth = 1
+): string {
+  const totalCols = weeks.length * cellWidth;
+  const cols = new Array(totalCols).fill(' ');
   let lastLabelEnd = -2;
 
   for (let i = 0; i < weeks.length; i++) {
     const mon = getMonthShortName(weeks[i]!.firstDay);
     if (!mon) continue;
     const prevMon = i > 0 ? getMonthShortName(weeks[i - 1]!.firstDay) : '';
-    if ((i === 0 || mon !== prevMon) && i >= lastLabelEnd + 1) {
-      for (let c = 0; c < mon.length && i + c < weeks.length; c++) {
-        cols[i + c] = mon[c]!;
+    const colStart = i * cellWidth;
+    if ((i === 0 || mon !== prevMon) && colStart >= lastLabelEnd + 1) {
+      for (let c = 0; c < mon.length && colStart + c < totalCols; c++) {
+        cols[colStart + c] = mon[c]!;
       }
-      lastLabelEnd = i + mon.length;
+      lastLabelEnd = colStart + mon.length;
     }
   }
 
   return ' '.repeat(indentCols) + cols.join('');
 }
 
+function getHeatStyle(
+  lvl: 0 | 1 | 2 | 3 | 4,
+  theme: Theme
+): { color: string; bold: boolean } {
+  switch (lvl) {
+    case 0:
+      return { color: theme.muted, bold: false };
+    case 1:
+      return { color: theme.success, bold: false };
+    case 2:
+      return { color: theme.secondary, bold: false };
+    case 3:
+      return { color: theme.secondary, bold: true };
+    case 4:
+      return { color: theme.primary, bold: true };
+  }
+}
+
 interface HeatmapProps {
   calendar?: GitHubCalendar;
   theme: Theme;
   maxWeeks: number;
+  spacedCells: boolean;
   shownDayLabels: readonly ('Mon' | 'Wed' | 'Fri')[];
   showMonths: boolean;
   boxWidth: number;
@@ -78,6 +104,7 @@ export const Heatmap: React.FC<HeatmapProps> = ({
   calendar,
   theme,
   maxWeeks,
+  spacedCells,
   shownDayLabels,
   showMonths,
   boxWidth,
@@ -92,18 +119,14 @@ export const Heatmap: React.FC<HeatmapProps> = ({
     return calendar.weeks.slice(-maxWeeks);
   }, [calendar, maxWeeks]);
 
-  const quartiles = useMemo(
-    () => computeQuartiles(calendar?.weeks ?? []),
-    [calendar]
-  );
-
+  const quartiles = useMemo(() => computeQuartiles(calendar?.weeks ?? []), [calendar]);
   const labelSet = useMemo(() => new Set<string>(shownDayLabels), [shownDayLabels]);
 
   if (!calendar || visibleWeeks.length === 0) {
     return (
       <Box width={boxWidth} flexShrink={0} flexDirection="column">
         <Text color={theme.secondary} bold wrap="truncate-end">
-          CONTRIBUTIONS
+          ACTIVITY GRAPH
         </Text>
         <Text color={theme.muted} wrap="truncate-end">
           Contribution data unavailable
@@ -116,14 +139,15 @@ export const Heatmap: React.FC<HeatmapProps> = ({
   const shownCount = visibleWeeks.length;
   const headerLabel =
     shownCount < totalWeeksCount
-      ? `CONTRIBUTIONS · ${shownCount}/${totalWeeksCount}w · ${calendar.totalContributions}/yr`
-      : `CONTRIBUTIONS · ${shownCount}w · ${calendar.totalContributions} total`;
+      ? `CONTRIBUTIONS · ${shownCount}w / ${totalWeeksCount}w`
+      : `CONTRIBUTIONS · ${shownCount}w`;
   const compactHeader =
     boxWidth >= 24
-      ? `CONTRIB · ${shownCount}w · ${calendar.totalContributions}/yr`
-      : `CONTRIB · ${shownCount}w · ${calendar.totalContributions}`;
+      ? `CONTRIB · ${shownCount}w`
+      : `CONTRIB ${shownCount}w · ${calendar.totalContributions}`;
 
-  const monthRow = showMonths ? buildMonthHeaderRow(visibleWeeks, 4) : '';
+  const cellWidth = spacedCells ? 2 : 1;
+  const monthRow = showMonths ? buildMonthHeaderRow(visibleWeeks, 4, cellWidth) : '';
   const safeWeekIdx = Math.max(0, Math.min(cursorWeekIdx, visibleWeeks.length - 1));
   const safeDayIdx = Math.max(0, Math.min(cursorDayIdx, 6));
   const activeWeek = visibleWeeks[safeWeekIdx]!;
@@ -156,27 +180,31 @@ export const Heatmap: React.FC<HeatmapProps> = ({
               const count = isVisible ? (week.days[dayIdx] ?? 0) : 0;
               const lvl = getHeatLevel(count, quartiles);
               const ch = HEATMAP_CHARS[lvl];
+              const style = getHeatStyle(lvl, theme);
               const isCursor = isFocused && wIdx === safeWeekIdx && dayIdx === safeDayIdx;
+              const trailing = spacedCells ? ' ' : '';
 
               if (isCursor) {
+                const cursorBg = theme.id === 'breach' ? 'cyanBright' : 'magentaBright';
+                const cursorFg = theme.id === 'breach' ? 'black' : 'white';
+                const cursorGlyph = lvl === 0 ? '·' : '◆';
                 return (
-                  <Text
-                    key={`c-${wIdx}-${dayIdx}`}
-                    backgroundColor={theme.accent}
-                    color="black"
-                    bold
-                  >
-                    {ch === ' ' ? '·' : ch}
-                  </Text>
+                  <React.Fragment key={`c-${wIdx}-${dayIdx}`}>
+                    <Text backgroundColor={cursorBg} color={cursorFg} bold>
+                      {cursorGlyph}
+                    </Text>
+                    {trailing && <Text>{trailing}</Text>}
+                  </React.Fragment>
                 );
               }
 
               return (
                 <Text
                   key={`c-${wIdx}-${dayIdx}`}
-                  color={lvl === 0 ? theme.muted : theme.success}
+                  color={style.color}
+                  bold={style.bold}
                 >
-                  {ch}
+                  {ch + trailing}
                 </Text>
               );
             })}
@@ -185,13 +213,16 @@ export const Heatmap: React.FC<HeatmapProps> = ({
       })}
 
       {showMonths && (
-        <Box justifyContent="space-between" width={boxWidth}>
-          <Text color={theme.muted} wrap="truncate-end">
-            {'  0 '}
-            <Text color={theme.success}>░▒▓█</Text>
-            {boxWidth >= 34 ? ' activity' : ''}
+        <Box justifyContent="space-between" width={Math.min(boxWidth, 4 + visibleWeeks.length * cellWidth)}>
+          <Text wrap="truncate-end">
+            <Text color={theme.muted}>· 0 </Text>
+            <Text color={theme.success}>░</Text>
+            <Text color={theme.secondary}>▒</Text>
+            <Text color={theme.secondary} bold>▓</Text>
+            <Text color={theme.primary} bold>█</Text>
+            {boxWidth >= 34 && <Text color={theme.muted}> max</Text>}
           </Text>
-          <Text color={isFocused ? theme.accent : theme.muted}>
+          <Text color={isFocused ? theme.accent : theme.muted} bold={isFocused}>
             {statusNote ?? cursorSummary}
           </Text>
         </Box>

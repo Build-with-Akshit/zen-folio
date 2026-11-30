@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { safeOpenUrl } from '../../remote.js';
+import { safeOpenEmail, safeOpenUrl } from '../../remote.js';
 import { formatCalendarDayLabel } from '../../time.js';
 import type {
   GitHubStatsSnapshot,
@@ -15,7 +15,6 @@ import { IdentityPanel } from './IdentityPanel.js';
 import { getOverviewLayout, matchProjectForRepo } from './layout.js';
 import { RepoIndex } from './RepoIndex.js';
 import { StatusLine } from './StatusLine.js';
-import { VisitorPanel } from './VisitorPanel.js';
 
 type OverviewFocusPane = 'heatmap' | 'repos';
 type AnimPhase = 'typewriter' | 'heatmap' | 'settled';
@@ -33,6 +32,8 @@ interface OverviewViewProps {
   statsSource?: RemoteDataSource;
   isTabActive: boolean;
   isFocused: boolean;
+  focusPane: OverviewFocusPane;
+  onChangeFocusPane: (pane: OverviewFocusPane) => void;
   noAnim?: boolean;
   animAlreadyPlayed?: boolean;
   onAnimComplete?: () => void;
@@ -54,6 +55,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   statsSource,
   isTabActive,
   isFocused,
+  focusPane,
+  onChangeFocusPane,
   noAnim = false,
   animAlreadyPlayed = false,
   onAnimComplete,
@@ -63,10 +66,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 }) => {
   const layout = getOverviewLayout(cols, rows, viewportWidth, viewportHeight);
   const compactMode = !layout.showBanner || viewportHeight < 16;
-  const mediumMode = !compactMode && layout.visitorAsStrip;
-  const visitorWidth = layout.showVisitor && !layout.visitorAsStrip ? 20 : 0;
-  const identityWidth =
-    visitorWidth > 0 ? Math.max(40, viewportWidth - visitorWidth - 1) : viewportWidth;
+  const mediumMode = !compactMode && !layout.spacedHeatmap;
 
   const animDisabled =
     noAnim || Boolean(process.env.NO_COLOR) || !process.stdout.isTTY;
@@ -82,7 +82,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const [focusPane, setFocusPane] = useState<OverviewFocusPane>('heatmap');
   const [weekOffsetFromEnd, setWeekOffsetFromEnd] = useState(0);
   const [dayIdx, setDayIdx] = useState(1);
   const [cursorInitialized, setCursorInitialized] = useState(false);
@@ -131,6 +130,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       setActionNote('');
     }
   }, [isFocused]);
+
+  useEffect(() => {
+    if (statsStatus !== 'loading' && actionNote.startsWith('Refreshing')) {
+      setActionNote('');
+    }
+  }, [statsStatus, actionNote]);
 
   // Stage 4: Typewriter title animation (~0.8s)
   useEffect(() => {
@@ -190,7 +195,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       return;
     }
 
-    const intervalMs = Math.max(30, Math.floor(1000 / totalCols));
+    const intervalMs = Math.max(25, Math.floor(1000 / totalCols));
     const timer = setInterval(() => {
       setRevealedWeeks((prev) => {
         const next = prev + 1;
@@ -232,6 +237,46 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     };
   }, [onAnimComplete]);
 
+  const handleLinkHotkey = (input: string): boolean => {
+    switch (input) {
+      case 'g': {
+        const url = profile.links.github;
+        setActionNote(`Opening ${url.replace(/^https?:\/\//, '')}`);
+        void safeOpenUrl(url).then((ok) => {
+          if (!ok) setActionNote(`Could not open ${url.replace(/^https?:\/\//, '')}`);
+        });
+        return true;
+      }
+      case 'l': {
+        const url = profile.links.linkedin;
+        setActionNote('Opening linkedin.com/in/…');
+        void safeOpenUrl(url).then((ok) => {
+          if (!ok) setActionNote('Could not open LinkedIn profile');
+        });
+        return true;
+      }
+      case 'c': {
+        const url = profile.links.leetcode;
+        if (!url) return false;
+        setActionNote(`Opening ${url.replace(/^https?:\/\//, '')}`);
+        void safeOpenUrl(url).then((ok) => {
+          if (!ok) setActionNote(`Could not open ${url.replace(/^https?:\/\//, '')}`);
+        });
+        return true;
+      }
+      case 'm': {
+        const email = profile.links.email;
+        setActionNote(`Opening mailto:${email}`);
+        void safeOpenEmail(email).then((ok) => {
+          if (!ok) setActionNote(`Could not open mail client for ${email}`);
+        });
+        return true;
+      }
+      default:
+        return false;
+    }
+  };
+
   // Any keypress skips active animation immediately without swallowing navigation keys.
   useInput(
     (input, key) => {
@@ -246,9 +291,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     { isActive: isTabActive && animPhase !== 'settled' }
   );
 
-  // Global Home-tab actions usable even before entering focus (refresh, compact spec toggle).
+  // Global Home-tab actions usable directly in NAV mode (hotkeys, refresh, compact toggle).
   useInput(
-    (input, key) => {
+    (input) => {
+      if (handleLinkHotkey(input)) return;
+
       if (input === 'r') {
         setActionNote('Refreshing GitHub snapshot...');
         onRefreshStats();
@@ -260,25 +307,25 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         return;
       }
 
-      if (!githubStats && !isFocused && input === 'o') {
+      if (!githubStats && input === 'o') {
         setActionNote(`Opening ${profile.links.github}`);
         void safeOpenUrl(profile.links.github).then((ok) => {
           if (!ok) setActionNote(`Could not open ${profile.links.github}`);
         });
       }
-
-      void key;
     },
     { isActive: isTabActive && !isFocused }
   );
 
-  // Focused Mode (MODE: HOME): Heatmap cursor, Repo index selection, Tab, Enter, o, r, Esc/←
+  // Focused Mode (MODE: HOME): Heatmap cursor, Repo index selection, Tab, Enter, o, r, hotkeys, Esc/←
   useInput(
     (input, key) => {
       if (key.escape) {
         onExitFocus();
         return;
       }
+
+      if (handleLinkHotkey(input)) return;
 
       if (input === 'r') {
         setActionNote('Refreshing GitHub snapshot...');
@@ -293,8 +340,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       if (key.tab) {
         setActionNote('');
-        if (visibleWeeks.length > 0 && (githubStats?.repos.length ?? 0) > 0) {
-          setFocusPane(effectiveFocusPane === 'heatmap' ? 'repos' : 'heatmap');
+        const hasHeatmap = visibleWeeks.length > 0;
+        const hasRepos = (githubStats?.repos.length ?? 0) > 0;
+        if (key.shift) {
+          // Reverse 3-zone ring: Build Index (2) -> Contributions (1) -> Navigation (0)
+          if (effectiveFocusPane === 'repos' && hasHeatmap) {
+            onChangeFocusPane('heatmap');
+          } else {
+            onExitFocus();
+          }
+        } else {
+          // Forward 3-zone ring: Contributions (1) -> Build Index (2) -> Navigation (0)
+          if (effectiveFocusPane === 'heatmap' && hasRepos) {
+            onChangeFocusPane('repos');
+          } else {
+            onExitFocus();
+          }
         }
         return;
       }
@@ -317,21 +378,39 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           return;
         }
 
-        if (key.rightArrow || input === 'l') {
-          const nextWeekIdx = (curWeekIdx + 1) % shownCount;
-          setWeekOffsetFromEnd(shownCount - 1 - nextWeekIdx);
+        if (key.rightArrow) {
+          if (curWeekIdx >= shownCount - 1) {
+            if (repos.length > 0) {
+              onChangeFocusPane('repos');
+            }
+            setActionNote('');
+            return;
+          }
+          setWeekOffsetFromEnd(safeOffset - 1);
           setActionNote('');
           return;
         }
 
         if (key.upArrow || input === 'k') {
-          setDayIdx((prev) => (prev > 0 ? prev - 1 : 6));
+          const safeDay = Math.max(0, Math.min(dayIdx, 6));
+          if (safeDay > 0) {
+            setDayIdx(safeDay - 1);
+          } else if (curWeekIdx > 0) {
+            setWeekOffsetFromEnd(safeOffset + 1);
+            setDayIdx(6);
+          }
           setActionNote('');
           return;
         }
 
         if (key.downArrow || input === 'j') {
-          setDayIdx((prev) => (prev < 6 ? prev + 1 : 0));
+          const safeDay = Math.max(0, Math.min(dayIdx, 6));
+          if (safeDay < 6) {
+            setDayIdx(safeDay + 1);
+          } else if (curWeekIdx < shownCount - 1) {
+            setWeekOffsetFromEnd(safeOffset - 1);
+            setDayIdx(0);
+          }
           setActionNote('');
           return;
         }
@@ -347,7 +426,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       // Repo index navigation (or offline fallback)
       if (key.leftArrow) {
-        onExitFocus();
+        setActionNote('');
+        if (visibleWeeks.length > 0) {
+          onChangeFocusPane('heatmap');
+        } else {
+          onExitFocus();
+        }
+        return;
+      }
+
+      if (key.rightArrow) {
         return;
       }
 
@@ -381,7 +469,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         if (matched) {
           onJumpToProject(matched.id);
         } else {
-          setActionNote(`No project details for ${activeRepo.name} — press [o] for GitHub`);
+          setActionNote(`${activeRepo.name}: press [o] to open on GitHub`);
         }
         return;
       }
@@ -389,9 +477,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       if (input === 'o') {
         const owner = githubStats?.username || profile.githubUsername;
         const repoUrl = `https://github.com/${owner}/${activeRepo.name}`;
-        setActionNote(`Opening ${repoUrl}`);
+        setActionNote(`Opening github.com/${owner}/${activeRepo.name}`);
         void safeOpenUrl(repoUrl).then((ok) => {
-          if (!ok) setActionNote(`Could not open ${repoUrl}`);
+          if (!ok) setActionNote(`Could not open github.com/${owner}/${activeRepo.name}`);
         });
       }
     },
@@ -409,8 +497,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       ? `[data: ${remoteStatus}${dateTag}]`
       : '[data: bundled]';
 
-  const heatmapWidth = compactMode ? 20 : mediumMode ? 28 : 38;
-  const gapBottom = compactMode ? 1 : 2;
+  // Bottom zone width distribution: wide screens get spacious 2-col heatmap alongside compact Build Index.
+  const gapBottom = compactMode ? 1 : cols >= 140 ? 3 : 2;
+  const heatmapWidth = compactMode
+    ? 20
+    : mediumMode
+      ? 28
+      : Math.min(viewportWidth - 41 - gapBottom, 4 + layout.heatmapWeeks * 2 + 2);
   const repoWidth = Math.max(22, viewportWidth - heatmapWidth - gapBottom);
 
   const shownWeeksCount = visibleWeeks.length;
@@ -429,94 +522,93 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   return (
     <Box flexDirection="column" flexGrow={1} justifyContent="space-between">
-      <Box flexDirection="column">
-        {!compactMode && (
+      <IdentityPanel
+        profile={profile}
+        theme={theme}
+        visitor={visitor}
+        showBanner={layout.showBanner}
+        showVisitor={layout.showVisitor}
+        compactMode={compactMode}
+        mediumMode={mediumMode}
+        columnWidth={viewportWidth}
+        remoteStatus={remoteStatus}
+        createdAt={githubStats?.createdAt}
+        nowMs={nowMs}
+        visibleTitleChars={typedChars}
+        specsExpanded={specsExpanded}
+        actionNote={actionNote}
+      />
+
+      {!compactMode && (
+        <Box flexDirection="column">
           <Box justifyContent="space-between" gap={1}>
-            <Text color={theme.primary} bold>
-              OVERVIEW // SYSTEM CONSOLE
-            </Text>
+            {githubStats ? (
+              <Text wrap="truncate-end">
+                {githubStats.calendar ? (
+                  <>
+                    <Text color={theme.primary} bold>{githubStats.calendar.totalContributions}</Text>
+                    <Text color={theme.text} bold>{mediumMode ? ' CONTRIB' : ' CONTRIBUTIONS'}</Text>
+                    <Text color={theme.muted}>  •  </Text>
+                  </>
+                ) : null}
+                <Text color={theme.secondary} bold>{githubStats.publicRepos}</Text>
+                <Text color={theme.text}>{mediumMode ? ' REPOS' : ' PUBLIC REPOS'}</Text>
+                <Text color={theme.muted}>  •  </Text>
+                <Text color={theme.accent} bold>{githubStats.followers}</Text>
+                <Text color={theme.text}>{mediumMode ? ' FOL' : ' FOLLOWERS'}</Text>
+                <Text color={theme.muted}>  •  </Text>
+                <Text color={theme.text} bold>{githubStats.following}</Text>
+                <Text color={theme.text}>{mediumMode ? ' FLWG' : ' FOLLOWING'}</Text>
+              </Text>
+            ) : (
+              <Text color={theme.muted}>@{profile.githubUsername}</Text>
+            )}
             <Text color={theme.muted}>{syncBadge}</Text>
           </Box>
-        )}
-
-        <Box flexDirection="row" gap={1}>
-          <IdentityPanel
-            profile={profile}
-            theme={theme}
-            showBanner={layout.showBanner}
-            compactMode={compactMode}
-            mediumMode={mediumMode}
-            columnWidth={identityWidth}
-            remoteStatus={remoteStatus}
-            createdAt={githubStats?.createdAt}
-            nowMs={nowMs}
-            visibleTitleChars={typedChars}
-            specsExpanded={specsExpanded}
-          />
-          {layout.showVisitor && !layout.visitorAsStrip && (
-            <VisitorPanel
-              visitor={visitor}
-              theme={theme}
-              mode="column"
-              maxWidth={visitorWidth}
-            />
-          )}
-        </Box>
-
-        {layout.showVisitor && layout.visitorAsStrip && (
-          <VisitorPanel
-            visitor={visitor}
-            theme={theme}
-            mode="strip"
-            maxWidth={viewportWidth}
-          />
-        )}
-
-        {!compactMode && !mediumMode && (
           <Text color={theme.muted}>{'─'.repeat(Math.max(10, viewportWidth))}</Text>
-        )}
+        </Box>
+      )}
 
-        {githubStats ? (
-          <Box flexDirection="row" gap={gapBottom}>
-            <Heatmap
-              calendar={githubStats.calendar}
-              theme={theme}
-              maxWeeks={layout.heatmapWeeks}
-              shownDayLabels={layout.heatmapDays}
-              showMonths={layout.showMonths}
-              boxWidth={heatmapWidth}
-              cursorWeekIdx={cursorWeekIdx}
-              cursorDayIdx={safeDayIdx}
-              isFocused={isFocused && effectiveFocusPane === 'heatmap'}
-              revealedWeeks={revealedWeeks}
-            />
-            <RepoIndex
-              repos={githubStats.repos}
-              updatedAt={githubStats.updatedAt}
-              theme={theme}
-              maxRepos={layout.maxRepos}
-              selectedIdx={selectedRepoIdx}
-              isFocused={isFocused && effectiveFocusPane === 'repos'}
-              boxWidth={repoWidth}
-              compactMode={compactMode}
-              cursorHint={activeCursorText}
-              actionNote={actionNote}
-            />
-          </Box>
-        ) : (
-          <Box flexDirection="column" marginTop={compactMode ? 0 : 1}>
-            <Text color={theme.secondary} bold>
-              GITHUB TELEMETRY (@{profile.githubUsername})
-            </Text>
-            <Text color={statsStatus === 'loading' ? theme.accent : theme.danger}>
-              {statsStatus === 'loading'
-                ? 'Loading GitHub stats snapshot...'
-                : `GitHub stats unavailable. Visit github.com/${profile.githubUsername}`}
-            </Text>
-            {actionNote && <Text color={theme.success}>✓ {actionNote}</Text>}
-          </Box>
-        )}
-      </Box>
+      {githubStats ? (
+        <Box flexDirection="row" gap={gapBottom}>
+          <Heatmap
+            calendar={githubStats.calendar}
+            theme={theme}
+            maxWeeks={layout.heatmapWeeks}
+            spacedCells={layout.spacedHeatmap}
+            shownDayLabels={layout.heatmapDays}
+            showMonths={layout.showMonths}
+            boxWidth={heatmapWidth}
+            cursorWeekIdx={cursorWeekIdx}
+            cursorDayIdx={safeDayIdx}
+            isFocused={isFocused && effectiveFocusPane === 'heatmap'}
+            revealedWeeks={revealedWeeks}
+          />
+          <RepoIndex
+            repos={githubStats.repos}
+            updatedAt={githubStats.updatedAt}
+            theme={theme}
+            maxRepos={layout.maxRepos}
+            selectedIdx={selectedRepoIdx}
+            isFocused={isFocused && effectiveFocusPane === 'repos'}
+            boxWidth={repoWidth}
+            compactMode={compactMode}
+            cursorHint={activeCursorText}
+            actionNote={compactMode ? actionNote : ''}
+          />
+        </Box>
+      ) : (
+        <Box flexDirection="column">
+          <Text color={theme.secondary} bold>
+            GITHUB TELEMETRY (@{profile.githubUsername})
+          </Text>
+          <Text color={statsStatus === 'loading' ? theme.accent : theme.danger}>
+            {statsStatus === 'loading'
+              ? 'Loading GitHub stats snapshot...'
+              : `GitHub stats unavailable. Visit github.com/${profile.githubUsername}`}
+          </Text>
+        </Box>
+      )}
 
       <StatusLine
         stats={githubStats}

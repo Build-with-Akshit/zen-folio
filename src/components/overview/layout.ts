@@ -8,7 +8,7 @@ export interface OverviewLayout {
   viewportHeight: number;
   showBanner: boolean;
   showVisitor: boolean;
-  visitorAsStrip: boolean;
+  spacedHeatmap: boolean;
   heatmapWeeks: number;
   maxRepos: number;
   heatmapDays: readonly ('Mon' | 'Wed' | 'Fri')[];
@@ -16,7 +16,7 @@ export interface OverviewLayout {
 }
 
 /**
- * Compute responsive Overview layout zones for terminal sizes from 80x22 to 128x34+.
+ * Compute responsive Overview layout zones for terminal sizes from 80x22 to 148x35+.
  */
 export function getOverviewLayout(
   cols: number,
@@ -26,10 +26,8 @@ export function getOverviewLayout(
 ): OverviewLayout {
   const showBanner = cols >= 100 && rows >= 26;
   const showVisitor = cols >= 95 && rows >= 24;
-  // On 128+ cols (viewportWidth >= 96), [ASCII | Identity | Visitor] fit in 3 side-by-side columns.
-  // On medium 95..123 cols (e.g. 100x30), place Visitor as a compact strip below ASCII + Identity.
-  const visitorAsStrip = showVisitor && showBanner && viewportWidth < 96;
-  const heatmapWeeks = cols >= 120 ? 26 : cols >= 95 ? 20 : 14;
+  const spacedHeatmap = cols >= 120;
+  const heatmapWeeks = cols >= 142 ? 32 : cols >= 120 ? 26 : cols >= 95 ? 20 : 14;
   const maxRepos = rows >= 28 ? 4 : 3;
   const heatmapDays = rows >= 26 ? (['Mon', 'Wed', 'Fri'] as const) : (['Mon', 'Fri'] as const);
   const showMonths = cols >= 100;
@@ -41,7 +39,7 @@ export function getOverviewLayout(
     viewportHeight,
     showBanner,
     showVisitor,
-    visitorAsStrip,
+    spacedHeatmap,
     heatmapWeeks,
     maxRepos,
     heatmapDays,

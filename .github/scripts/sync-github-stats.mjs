@@ -2,7 +2,10 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const USERNAME = process.env.GITHUB_USERNAME || 'Build-with-Akshit';
-const EXCLUDE = [];
+const EXCLUDE = (process.env.GITHUB_EXCLUDE_REPOS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN?.trim() || '';
 const GH_PAT = process.env.GH_PAT?.trim() || '';
 const REST_TOKEN = GITHUB_TOKEN || GH_PAT;

@@ -75,6 +75,7 @@ export const App: React.FC<AppProps> = ({
   const [themeId, setThemeId] = useState<ThemeId>(initialTheme);
   const [activeTab, setActiveTab] = useState(0);
   const [focusArea, setFocusArea] = useState<FocusArea>('nav');
+  const [homeFocusPane, setHomeFocusPane] = useState<'heatmap' | 'repos'>('heatmap');
   const [selectedProjectId, setSelectedProjectId] = useState<string>(
     () => PROFILE.projects[0]?.id ?? 'dropthing'
   );
@@ -119,10 +120,10 @@ export const App: React.FC<AppProps> = ({
 
     setStatsState({ status: 'loading', data: null, source: undefined });
     const controller = new AbortController();
-    const guard = setTimeout(() => controller.abort(), 5500);
+    const guard = setTimeout(() => controller.abort(), 8500);
     let cancelled = false;
 
-    void fetchRemoteGitHubStats(username, undefined, 5000, controller.signal)
+    void fetchRemoteGitHubStats(username, undefined, 8000, controller.signal)
       .then((result) => {
         if (cancelled) return;
         if (!result) {
@@ -243,25 +244,36 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
-      if (key.return || key.rightArrow || input === 'l') {
+      if (key.return || key.rightArrow || (input === 'l' && activeTab !== 0)) {
         if (activeTab === 4) {
           setFocusArea('content');
           setShellLocked(true);
           return;
         }
         if (currentTabFocusable) {
+          if (activeTab === 0) setHomeFocusPane('heatmap');
           setFocusArea('content');
           return;
         }
       }
 
       if (key.tab && key.shift) {
-        selectTab((activeTab - 1 + TABS.length) % TABS.length);
+        if (activeTab === 0) {
+          setHomeFocusPane('repos');
+          setFocusArea('content');
+        } else if (currentTabFocusable) {
+          setFocusArea('content');
+        }
         return;
       }
 
       if (key.tab) {
-        selectTab((activeTab + 1) % TABS.length);
+        if (activeTab === 0) {
+          setHomeFocusPane('heatmap');
+          setFocusArea('content');
+        } else if (currentTabFocusable) {
+          setFocusArea('content');
+        }
         return;
       }
 
@@ -328,7 +340,7 @@ export const App: React.FC<AppProps> = ({
     ? '[Esc] Nav Mode • [Tab] Complete • [Ctrl+C] Quit'
     : focusArea === 'content'
       ? activeTab === 0
-        ? '[←↓↑→] Cursor • [Tab] Panel • [Enter] Proj • [o] GitHub • [r] Sync • [Esc] Nav'
+        ? '[←↓↑→] Cursor • [Tab] Panel • [Enter] Proj • [g/l/c/m] Links • [r] Sync • [Esc] Nav'
         : activeTab === 1
           ? '[↑↓] Pick • [1-3/Enter] Project • [Esc/←] Nav • [q] Quit'
           : activeTab === 2
@@ -417,6 +429,8 @@ export const App: React.FC<AppProps> = ({
               statsSource={statsState.source}
               isTabActive={homeTabActive}
               isFocused={contentFocused}
+              focusPane={homeFocusPane}
+              onChangeFocusPane={setHomeFocusPane}
               noAnim={noAnim}
               animAlreadyPlayed={overviewAnimDone}
               onAnimComplete={markOverviewAnimDone}

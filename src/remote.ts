@@ -645,7 +645,7 @@ export async function fetchRemoteProfile(
 export async function fetchRemoteGitHubStats(
   expectedUsername: string,
   urlOrList?: string | string[],
-  totalTimeoutMs = 5000,
+  totalTimeoutMs = 8000,
   externalSignal?: AbortSignal
 ): Promise<SequentialFetchResult<GitHubStatsSnapshot> | null> {
   const urls = Array.isArray(urlOrList)
@@ -653,9 +653,9 @@ export async function fetchRemoteGitHubStats(
     : urlOrList
       ? [urlOrList]
       : [REMOTE_GITHUB_STATS_URL, REMOTE_GITHUB_STATS_CDN_URL];
-  // Try raw for ~1.5s first; fall back to jsDelivr within the 5s GitHub tab window.
+  // Try raw for ~2s first; leave generous budget for jsDelivr mirror on throttled ISPs.
   const firstTimeout =
-    urls.length > 1 ? Math.min(1500, Math.floor(totalTimeoutMs * 0.65)) : totalTimeoutMs;
+    urls.length > 1 ? Math.min(2000, Math.floor(totalTimeoutMs * 0.4)) : totalTimeoutMs;
   return fetchSequentialValid(
     urls,
     firstTimeout,

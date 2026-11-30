@@ -152,9 +152,9 @@ export const RepoIndex: React.FC<RepoIndexProps> = ({
           )}
           {compactMode && (
             <Text color={theme.muted} wrap="truncate-end">
-              {'0 '}
+              {'· 0 '}
               <Text color={theme.success}>░▒▓█</Text>
-              {' activity'}
+              {' max'}
             </Text>
           )}
         </Box>

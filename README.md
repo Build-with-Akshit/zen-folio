@@ -23,8 +23,9 @@ npx @zen-folio/akshit
 | Key | Action |
 |---|---|
 | `↑`/`↓`, `j`/`k`, `1`–`5`, `Tab` | Switch tabs in `NAVIGATION` (`Home`, `Skills`, `Projects`, `Milestones`, `Shell`) |
-| `Enter`, `→`, `l` | Focus active pane (`Home`, `Skills`, `Projects`, `Milestones`, or `Shell`) |
+| `Enter`, `→`, `l` | Focus active pane (`l` opens LinkedIn on Home; focuses active pane on Skills/Projects/Milestones/Shell) |
 | `Esc`, `←` | Return focus from active pane to `NAVIGATION` (or step left across the heatmap) |
+| `g`, `l`, `c`, `m` (on `Home`) | Open GitHub, LinkedIn, LeetCode, or Email in your browser / mail client cleanly with zero raw URL clutter |
 | `←`/`→`/`↑`/`↓` (in `Home`) | Move contribution heatmap cursor (`Tab` switches between heatmap and Build Index) |
 | `Enter` / `o` (in `Home` Build Index) | Jump to matching project details (`Enter`) or open GitHub repository (`o`) |
 | `r` (in `Home`) | Refresh GitHub telemetry snapshot (bypass 5-minute session cache) |

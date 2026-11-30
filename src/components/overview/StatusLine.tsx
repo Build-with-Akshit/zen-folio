@@ -23,24 +23,19 @@ export const StatusLine: React.FC<StatusLineProps> = ({
   compactMode,
   cursorInfo,
 }) => {
-  if (statsStatus === 'loading' && !stats) {
-    return (
-      <Box flexShrink={0}>
-        <Text color={theme.accent} wrap="truncate-end">
-          Loading GitHub telemetry snapshot...
-        </Text>
-      </Box>
-    );
-  }
-
   if (!stats) {
-    const offlineMsg = compactMode
-      ? 'GitHub unavailable · [r] Retry  [o] Open'
-      : 'GitHub stats unavailable · [r] Retry snapshot · [o] Open GitHub';
+    const hintMsg =
+      statsStatus === 'loading'
+        ? compactMode
+          ? '[g/l/c/m] Links'
+          : '[g/l/c/m] Open Links  •  [r] Refresh'
+        : compactMode
+          ? '[r] Retry  •  [o] GitHub'
+          : '[r] Retry snapshot  •  [o] Open GitHub';
     return (
       <Box flexShrink={0}>
         <Text color={theme.muted} wrap="truncate-end">
-          {fitText(offlineMsg, maxWidth, false)}
+          {fitText(hintMsg, maxWidth, false)}
         </Text>
       </Box>
     );
@@ -51,7 +46,7 @@ export const StatusLine: React.FC<StatusLineProps> = ({
 
   const statsSummary = compactMode
     ? `repos ${stats.publicRepos} · fol ${stats.followers} · ${statsSource ?? 'cache'} · ${age}`
-    : `repos ${stats.publicRepos} · followers ${stats.followers} · following ${stats.following} · ${sourceTag} · updated ${age}`;
+    : `${sourceTag} · updated ${age}`;
 
   const text = cursorInfo
     ? compactMode
