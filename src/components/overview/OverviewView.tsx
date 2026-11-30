@@ -1,3 +1,4 @@
+import process from 'node:process';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { safeOpenEmail, safeOpenUrl } from '../../remote.js';
