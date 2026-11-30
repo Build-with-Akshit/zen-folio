@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { safeOpenEmail, safeOpenUrl } from '../remote.js';
 import type { ProfileData, Theme, ThemeId } from '../types.js';
-import { AKSHIT_ASCII } from './HomeView.js';
+import { AKSHIT_ASCII } from './overview/IdentityPanel.js';
 
 interface ShellLine {
   kind: 'cmd' | 'out' | 'accent' | 'error';

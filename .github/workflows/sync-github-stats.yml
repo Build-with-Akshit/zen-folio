@@ -33,6 +33,7 @@ jobs:
       - name: Fetch GitHub stats snapshot
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_PAT: ${{ secrets.GH_PAT }}
           GITHUB_USERNAME: Build-with-Akshit
         run: node .github/scripts/sync-github-stats.mjs
 

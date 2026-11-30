@@ -1,16 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import { AchievementsView } from './components/AchievementsView.js';
 import { BootScreen, type RemoteSyncStatus } from './components/BootScreen.js';
-import { GitHubView } from './components/GitHubView.js';
-import { HomeView } from './components/HomeView.js';
+import { OverviewView } from './components/overview/OverviewView.js';
 import { ProjectsView } from './components/ProjectsView.js';
 import { ShellView } from './components/ShellView.js';
 import { SkillsView } from './components/SkillsView.js';
 import { PROFILE } from './data/profile.js';
-import { fetchRemoteProfile } from './remote.js';
+import { fetchRemoteGitHubStats, fetchRemoteProfile } from './remote.js';
 import { getNextThemeId, getTheme } from './themes.js';
-import type { ProfileData, ThemeId } from './types.js';
+import type {
+  GitHubStatsSnapshot,
+  ProfileData,
+  RemoteDataSource,
+  ThemeId,
+} from './types.js';
 
 const MIN_COLS = 80;
 const MIN_ROWS = 22;
@@ -20,15 +24,26 @@ const TABS = [
   { id: 'skills', label: '[2] Skills' },
   { id: 'projects', label: '[3] Projects' },
   { id: 'achievements', label: '[4] Milestones' },
-  { id: 'github', label: '[5] GitHub' },
-  { id: 'shell', label: '[6] Shell' },
+  { id: 'shell', label: '[5] Shell' },
 ] as const;
 
+const STATS_CACHE_TTL_MS = 5 * 60 * 1000;
+const statsSessionCache = new Map<
+  string,
+  { stats: GitHubStatsSnapshot; source: RemoteDataSource; cachedAt: number }
+>();
+
 type FocusArea = 'nav' | 'content';
+
+type StatsFetchState =
+  | { status: 'loading'; data: null; source: undefined }
+  | { status: 'ready'; data: GitHubStatsSnapshot; source: RemoteDataSource }
+  | { status: 'unavailable'; data: null; source: undefined };
 
 interface AppProps {
   initialTheme?: ThemeId;
   skipBoot?: boolean;
+  noAnim?: boolean;
 }
 
 function getTerminalSize(stdout: NodeJS.WriteStream): { cols: number; rows: number } {
@@ -41,6 +56,7 @@ function getTerminalSize(stdout: NodeJS.WriteStream): { cols: number; rows: numb
 export const App: React.FC<AppProps> = ({
   initialTheme = 'cyber-zen',
   skipBoot = false,
+  noAnim = false,
 }) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
@@ -48,6 +64,14 @@ export const App: React.FC<AppProps> = ({
   const [booting, setBooting] = useState(!skipBoot);
   const [profile, setProfile] = useState<ProfileData>(PROFILE);
   const [remoteStatus, setRemoteStatus] = useState<RemoteSyncStatus>('syncing');
+  const [statsState, setStatsState] = useState<StatsFetchState>({
+    status: 'loading',
+    data: null,
+    source: undefined,
+  });
+  const [statsRefreshTick, setStatsRefreshTick] = useState(0);
+  const [overviewAnimDone, setOverviewAnimDone] = useState(noAnim);
+
   const [themeId, setThemeId] = useState<ThemeId>(initialTheme);
   const [activeTab, setActiveTab] = useState(0);
   const [focusArea, setFocusArea] = useState<FocusArea>('nav');
@@ -81,6 +105,59 @@ export const App: React.FC<AppProps> = ({
   }, []);
 
   useEffect(() => {
+    const username = profile.githubUsername;
+    const forceRefresh = statsRefreshTick > 0;
+    const cached = statsSessionCache.get(username);
+    if (!forceRefresh && cached && Date.now() - cached.cachedAt < STATS_CACHE_TTL_MS) {
+      setStatsState({
+        status: 'ready',
+        data: cached.stats,
+        source: cached.source,
+      });
+      return;
+    }
+
+    setStatsState({ status: 'loading', data: null, source: undefined });
+    const controller = new AbortController();
+    const guard = setTimeout(() => controller.abort(), 5500);
+    let cancelled = false;
+
+    void fetchRemoteGitHubStats(username, undefined, 5000, controller.signal)
+      .then((result) => {
+        if (cancelled) return;
+        if (!result) {
+          setStatsState({ status: 'unavailable', data: null, source: undefined });
+          return;
+        }
+        statsSessionCache.set(username, {
+          stats: result.data,
+          source: result.source,
+          cachedAt: Date.now(),
+        });
+        setStatsState({
+          status: 'ready',
+          data: result.data,
+          source: result.source,
+        });
+      })
+      .finally(() => clearTimeout(guard));
+
+    return () => {
+      cancelled = true;
+      clearTimeout(guard);
+      controller.abort();
+    };
+  }, [profile.githubUsername, statsRefreshTick]);
+
+  const refreshStats = useCallback(() => {
+    setStatsRefreshTick((n) => n + 1);
+  }, []);
+
+  const markOverviewAnimDone = useCallback(() => {
+    setOverviewAnimDone(true);
+  }, []);
+
+  useEffect(() => {
     const onResize = () => {
       // Clear stale characters left behind when shrinking the terminal width.
       stdout.write('\x1b[2J\x1b[H');
@@ -99,11 +176,12 @@ export const App: React.FC<AppProps> = ({
     return next;
   };
 
-  const verticalPad = dims.rows >= 28 && activeTab !== 1 && activeTab !== 3 ? 1 : 0;
+  const verticalPad = dims.rows >= 28 && (activeTab === 2 || activeTab === 4) ? 1 : 0;
   const viewportWidth = dims.cols - 28;
   const viewportHeight = dims.rows - 10 - verticalPad * 2;
 
-  const currentTabFocusable = activeTab === 1 || activeTab === 2 || activeTab === 3;
+  const currentTabFocusable =
+    activeTab === 0 || activeTab === 1 || activeTab === 2 || activeTab === 3;
 
   const selectTab = (nextTab: number) => {
     setActiveTab(nextTab);
@@ -133,33 +211,40 @@ export const App: React.FC<AppProps> = ({
       }
 
       if (input === '/') {
-        setActiveTab(5);
+        setActiveTab(4);
         setFocusArea('content');
         setShellLocked(true);
         return;
       }
 
       if (focusArea === 'content') {
-        if (key.escape || key.leftArrow) {
+        if (key.escape) {
           setFocusArea('nav');
           return;
         }
-        if (key.tab && key.shift) {
-          selectTab((activeTab - 1 + TABS.length) % TABS.length);
-          return;
+        // Overview (activeTab 0) owns ← (heatmap cursor / boundary exit) and Tab (heatmap <-> repos).
+        if (activeTab !== 0) {
+          if (key.leftArrow) {
+            setFocusArea('nav');
+            return;
+          }
+          if (key.tab && key.shift) {
+            selectTab((activeTab - 1 + TABS.length) % TABS.length);
+            return;
+          }
+          if (key.tab) {
+            selectTab((activeTab + 1) % TABS.length);
+            return;
+          }
         }
-        if (key.tab) {
-          selectTab((activeTab + 1) % TABS.length);
-          return;
-        }
-        if (activeTab !== 1 && input >= '1' && input <= '6') {
+        if (activeTab !== 1 && input >= '1' && input <= '5') {
           selectTab(Number(input) - 1);
         }
         return;
       }
 
       if (key.return || key.rightArrow || input === 'l') {
-        if (activeTab === 5) {
+        if (activeTab === 4) {
           setFocusArea('content');
           setShellLocked(true);
           return;
@@ -190,7 +275,7 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
-      if (input >= '1' && input <= '6') {
+      if (input >= '1' && input <= '5') {
         selectTab(Number(input) - 1);
       }
     },
@@ -223,30 +308,35 @@ export const App: React.FC<AppProps> = ({
   }
 
   const contentFocused = !booting && !tooSmall && !shellLocked && focusArea === 'content';
+  const homeTabActive = !booting && !tooSmall && !shellLocked && activeTab === 0;
 
   const modeBadge = shellLocked
     ? 'MODE: SHELL'
     : focusArea === 'content'
-      ? activeTab === 1
-        ? 'MODE: SKILLS'
-        : activeTab === 2
-          ? 'MODE: PROJECTS'
-          : activeTab === 3
-            ? 'MODE: MILESTONES'
-            : 'MODE: FOCUS'
+      ? activeTab === 0
+        ? 'MODE: HOME'
+        : activeTab === 1
+          ? 'MODE: SKILLS'
+          : activeTab === 2
+            ? 'MODE: PROJECTS'
+            : activeTab === 3
+              ? 'MODE: MILESTONES'
+              : 'MODE: FOCUS'
       : 'MODE: NAV';
 
   const shortcutHint = shellLocked
     ? '[Esc] Nav Mode • [Tab] Complete • [Ctrl+C] Quit'
     : focusArea === 'content'
-      ? activeTab === 1
-        ? '[↑↓] Pick • [1-3/Enter] Project • [Esc/←] Nav • [q] Quit'
-        : activeTab === 2
-          ? '[↑↓] Pick • [Enter/o] Repo • [l] Live • [Esc/←] Back'
-          : activeTab === 3
-            ? '[Esc/←] Nav • [Tab] Switch Tab • [t] Theme • [q] Quit'
-            : '[↑↓/jk] Scroll • [Esc/←] Back to Nav • [t] Theme • [q] Quit'
-      : '[↑↓/1-6] Nav • [Enter/→] Open • [t] Theme • [/] Shell • [q] Quit';
+      ? activeTab === 0
+        ? '[←↓↑→] Cursor • [Tab] Panel • [Enter] Proj • [o] GitHub • [r] Sync • [Esc] Nav'
+        : activeTab === 1
+          ? '[↑↓] Pick • [1-3/Enter] Project • [Esc/←] Nav • [q] Quit'
+          : activeTab === 2
+            ? '[↑↓] Pick • [Enter/o] Repo • [l] Live • [Esc/←] Back'
+            : activeTab === 3
+              ? '[Esc/←] Nav • [Tab] Switch Tab • [t] Theme • [q] Quit'
+              : '[↑↓/jk] Scroll • [Esc/←] Back to Nav • [t] Theme • [q] Quit'
+      : '[↑↓/1-5] Nav • [Enter/→] Open • [t] Theme • [/] Shell • [q] Quit';
 
   return (
     <Box flexDirection="column" height={dims.rows - 1} paddingX={1}>
@@ -314,12 +404,25 @@ export const App: React.FC<AppProps> = ({
           flexDirection="column"
         >
           {activeTab === 0 && (
-            <HomeView
+            <OverviewView
               profile={profile}
               theme={theme}
+              cols={dims.cols}
+              rows={dims.rows}
               viewportWidth={viewportWidth}
               viewportHeight={viewportHeight}
               remoteStatus={remoteStatus}
+              githubStats={statsState.data}
+              statsStatus={statsState.status}
+              statsSource={statsState.source}
+              isTabActive={homeTabActive}
+              isFocused={contentFocused}
+              noAnim={noAnim}
+              animAlreadyPlayed={overviewAnimDone}
+              onAnimComplete={markOverviewAnimDone}
+              onExitFocus={() => setFocusArea('nav')}
+              onRefreshStats={refreshStats}
+              onJumpToProject={jumpToProject}
             />
           )}
           {activeTab === 1 && (
@@ -353,14 +456,6 @@ export const App: React.FC<AppProps> = ({
             />
           )}
           {activeTab === 4 && (
-            <GitHubView
-              profile={profile}
-              theme={theme}
-              viewportHeight={viewportHeight}
-              isActive={!booting && !tooSmall && !shellLocked && activeTab === 4}
-            />
-          )}
-          {activeTab === 5 && (
             <ShellView
               profile={profile}
               theme={theme}

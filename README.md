@@ -14,6 +14,7 @@ npx @zen-folio/akshit
 | `--matrix` | Green terminal palette |
 | `--breach` | Red-team crimson palette |
 | `--no-boot` | Skip startup boot sequence |
+| `--no-anim` | Disable Overview animations and live uptime ticker |
 | `-v, --version` | Print package version |
 | `-h, --help` | Show CLI usage |
 
@@ -21,15 +22,18 @@ npx @zen-folio/akshit
 
 | Key | Action |
 |---|---|
-| `↑`/`↓`, `j`/`k`, `1`–`6`, `Tab` | Switch tabs in `NAVIGATION` |
-| `Enter`, `→`, `l` | Focus active pane (`Skills`, `Projects`, `Milestones`, or `Shell`) |
-| `Esc`, `←` | Return focus from active pane to `NAVIGATION` |
+| `↑`/`↓`, `j`/`k`, `1`–`5`, `Tab` | Switch tabs in `NAVIGATION` (`Home`, `Skills`, `Projects`, `Milestones`, `Shell`) |
+| `Enter`, `→`, `l` | Focus active pane (`Home`, `Skills`, `Projects`, `Milestones`, or `Shell`) |
+| `Esc`, `←` | Return focus from active pane to `NAVIGATION` (or step left across the heatmap) |
+| `←`/`→`/`↑`/`↓` (in `Home`) | Move contribution heatmap cursor (`Tab` switches between heatmap and Build Index) |
+| `Enter` / `o` (in `Home` Build Index) | Jump to matching project details (`Enter`) or open GitHub repository (`o`) |
+| `r` (in `Home`) | Refresh GitHub telemetry snapshot (bypass 5-minute session cache) |
+| `i` (in `Home` at `80×22`) | Toggle compact spec details on small terminals |
 | `↑`/`↓`, `j`/`k` (in `Skills`) | Highlight a skill and update the live Inspector; press `1`/`2`/`3` (or `Enter` for single-project skills) to jump into `[3] Projects` |
 | `↑`/`↓`, `j`/`k` (in `Projects`) | Browse projects (`DropThing`, `GitHub Profile APIs`, `IP Map Counter`) |
 | `Enter` / `o` (in `Projects`) | Open selected project GitHub repository |
 | `l` (in `Projects`) | Open selected project deployed live link |
 | `↑`/`↓`, `j`/`k` (in `Milestones`) | Browse certifications & inspect attached certificate links (`Enter`/`o` opens selected certificate, `f` opens full Drive folder) |
-| `r` | Refresh GitHub stats snapshot from CDN (tab 5) |
 | `t` | Cycle active theme live |
 | `/` | Jump directly into Mini-Shell input mode |
 | `q`, `Ctrl+C` | Exit and restore original terminal screen and cursor |
@@ -47,22 +51,24 @@ npx @zen-folio/akshit
 On launch, the CLI fetches [`portfolio.json`](https://raw.githubusercontent.com/Build-with-Akshit/zen-folio/master/portfolio.json) from the `master` branch of `Build-with-Akshit/zen-folio` in the background during boot (`2s` total timeout):
 
 - **Sequential CDN fallback:** tries `raw.githubusercontent.com` first (`~1.3s`), then falls back to `cdn.jsdelivr.net` (`mirror`) only if `raw` fails or times out (so networks where `raw` works always get the freshest commit).
-- **Timestamps & caching note:** `portfolio.json` supports an optional ISO `updatedAt` field shown in the boot log and `[1] Home` status badge (`[data: raw • YYYY-MM-DD]` or `[data: mirror • YYYY-MM-DD]`). When `cdn.jsdelivr.net` is used, branch files can remain cached at the CDN edge for up to ~12 hours (`s-maxage=43200`); jsDelivr's purge endpoint can be used manually to refresh cached branch files early.
+- **Timestamps & caching note:** `portfolio.json` supports an optional ISO `updatedAt` field shown in the boot log and `[1] Home` status badge (`[data: raw • YYYY-MM-DD]` or `[data: mirror • YYYY-MM-DD]`). When `cdn.jsdelivr.net` is used, branch files can remain cached at the CDN edge for up to ~12 hours (`s-maxage=43200`).
 - **Offline fallback:** bundled data in `src/data/profile.ts` (`[data: bundled]`) is used automatically when both hosts fail, time out, or fail schema validation.
 - **Guards applied to remote JSON:** strict fetch host allowlist (`raw.githubusercontent.com`, `cdn.jsdelivr.net`), `redirect: 'error'` + final URL host check, `schemaVersion === 1` validation, `64 KB` response byte limit, ANSI escape and control-character stripping, `https://` URL enforcement (`mailto:` restricted to email), and `[SHIPPED]` skill tag validation.
 - `package.json` uses `"files": ["dist"]`, so `portfolio.json`, `github-stats.json`, `.github/`, and `src/` stay out of the published npm package.
 
-## GitHub Telemetry (`github-stats.json`)
+## Overview & GitHub Telemetry (`github-stats.json`)
 
-To avoid hitting GitHub's unauthenticated `60 req/hr` per-IP limit for CLI visitors without shipping any API token inside the npm package:
+`[1] Home` merges Akshit's identity console with GitHub activity without hitting GitHub's unauthenticated `60 req/hr` per-IP limit or shipping any token inside the npm package:
 
-- [`.github/workflows/sync-github-stats.yml`](.github/workflows/sync-github-stats.yml) runs on GitHub Actions every 6 hours (with `concurrency` protection and manual `workflow_dispatch`), fetching the top 4 non-fork, non-archived public repositories via the CI-only `GITHUB_TOKEN` and force-pushing a single commit to the orphan `stats` branch (`github-stats.json`) so `master` commit history stays clean.
-- Tab `[5] GitHub` shows `"Loading GitHub stats snapshot..."` and runs the same sequential fetch helper (`raw.githubusercontent.com` first `~1.5s`, falling back to `cdn.jsdelivr.net` mirror within a `5s` total budget), with a 5-minute session cache and strict `^[A-Za-z0-9._-]{1,100}$` repo name validation.
-- Ready view shows the active data source and snapshot time (`source: raw • ...` or `source: mirror • ...`). Pressing `r` bypasses the session cache and re-fetches; if both hosts fail, a clean error message is shown with zero fabricated numbers.
+- [`.github/workflows/sync-github-stats.yml`](.github/workflows/sync-github-stats.yml) runs on GitHub Actions every 6 hours (with `concurrency` protection and manual `workflow_dispatch`), force-pushing a single-commit snapshot (`github-stats.json`) onto the orphan `stats` branch.
+- **Schema v2 & v1 compatibility:** when configured with `GH_PAT` (`read:user`), the Action queries GraphQL `contributionCalendar` + `createdAt` alongside REST repo `pushed_at` timestamps and emits `schemaVersion: 2`. If GraphQL is unavailable or unconfigured, it degrades cleanly to `schemaVersion: 1` (identity + repo list without heatmap or uptime).
+- **Sequential fetch & validation:** on startup, the client runs `fetchRemoteGitHubStats()` (`raw.githubusercontent.com` first `~1.5s`, fallback to `cdn.jsdelivr.net` mirror within `5s`), enforces the `64 KB` cap, validates `SUPPORTED_SCHEMAS` (`1` and `2`), calendar bounds (`<= 53` weeks, `7` integers `0..1000` per week, `totalContributions <= 100,000`), past `createdAt`, valid `pushedAt`, and `^[A-Za-z0-9._-]{1,100}$` repo names, caching for 5 minutes in memory.
+- **Honest empty states:** `language: null` renders blank, `stars === 0` is omitted, and offline snapshots fail cleanly with zero fabricated numbers.
 
 ## Network & Privacy
 
-- **Remote hosts contacted automatically:** only `raw.githubusercontent.com` and (on failure/timeout) `cdn.jsdelivr.net`, via read-only `HTTPS GET` requests (`redirect: 'error'`, redirects blocked).
+- **Remote hosts contacted automatically:** only `raw.githubusercontent.com` and (on failure/timeout) `cdn.jsdelivr.net`, via read-only `HTTPS GET` requests (`redirect: 'error'`, redirects blocked). Zero calls are made to `api.github.com` from the visitor CLI.
+- **Visitor panel (`visitor@localhost`):** computed 100% locally from `process.platform`, `process.arch`, `process.version`, terminal `columns × rows`, and the selected app theme ID. It **never** reads `os.hostname()`, `os.userInfo()`, `os.homedir()`, or environment variables, and sends **nothing** over the network.
 - **No analytics or auth tokens:** the CLI sends no telemetry, cookies, analytics, or GitHub API tokens. As with any HTTPS request, your IP address is visible to the responding server (`GitHub Raw` or `jsDelivr / Cloudflare`).
 - **CDN freshness trade-off:** `cdn.jsdelivr.net` caches branch assets for up to ~12 hours; `raw.githubusercontent.com` is always tried first to avoid serving stale cached copies when `raw` is reachable.
 - **Interactive browser links only on keypress:** external links (`github.com`, `linkedin.com`, `leetcode.com`, `dropthing.cv`, `drive.google.com`, `*.vercel.app`) are never fetched in the background and only open in your default browser when you explicitly press `Enter`, `o`, `l`, or `f`.
@@ -83,9 +89,9 @@ To avoid hitting GitHub's unauthenticated `60 req/hr` per-IP limit for CLI visit
 
 ### Built-In Platform Capabilities Used
 
-- **GitHub Actions (`actions/checkout@v4`, `actions/setup-node@v4`)**: Scheduled `github-stats.json` snapshot sync using CI-only `GITHUB_TOKEN` (`permissions: contents: write`).
+- **GitHub Actions (`actions/checkout@v4`, `actions/setup-node@v4`)**: Scheduled `github-stats.json` snapshot sync (`stats` orphan branch).
 - **Node.js `fetch` + `AbortController`** (Node `>=18`): Non-blocking GitHub telemetry and `portfolio.json` sync with bounded byte reading (`64 KB`).
-- **ANSI Escape Sequences**: Alternate screen buffer (`\x1b[?1049h` / `\x1b[?1049l`) and cursor visibility (`\x1b[?25l` / `\x1b[?25h`) with `finally` and signal cleanup (`SIGINT`, `SIGTERM`, `exit`, `uncaughtException`, `unhandledRejection`).
+- **ANSI Escape Sequences**: Alternate screen buffer (`\x1b[?1049h` / `\x1b[?1049l`), alternate scroll guard (`\x1b[?1007s\x1b[?1007l`), and cursor visibility (`\x1b[?25l` / `\x1b[?25h`) with `finally` and signal cleanup (`SIGINT`, `SIGTERM`, `exit`, `uncaughtException`, `unhandledRejection`).
 
 ## Local Development
 

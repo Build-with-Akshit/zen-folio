@@ -88,20 +88,38 @@ export interface RemotePortfolioPayload {
 export interface CliOptions {
   theme: ThemeId;
   skipBoot: boolean;
+  noAnim: boolean;
 }
 
 export interface GitHubRepoSummary {
   name: string;
   stars: number;
   language: string | null;
+  pushedAt?: string;
+}
+
+export interface GitHubCalendarWeek {
+  firstDay: string;
+  days: [number, number, number, number, number, number, number];
+}
+
+export interface GitHubCalendar {
+  totalContributions: number;
+  weeks: GitHubCalendarWeek[];
 }
 
 export interface GitHubStatsSnapshot {
   schemaVersion: number;
   username: string;
   updatedAt: string;
+  createdAt?: string;
   publicRepos: number;
   followers: number;
   following: number;
   repos: GitHubRepoSummary[];
+  calendar?: GitHubCalendar;
+}
+
+export interface GitHubStatsSnapshotV2 extends GitHubStatsSnapshot {
+  schemaVersion: 2;
 }

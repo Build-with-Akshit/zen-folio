@@ -1,6 +1,8 @@
 import open from 'open';
 import type {
   Achievement,
+  GitHubCalendar,
+  GitHubCalendarWeek,
   GitHubRepoSummary,
   GitHubStatsSnapshot,
   PortfolioLinks,
@@ -27,9 +29,14 @@ export const ALLOWED_FETCH_HOSTS = new Set([
 ]);
 
 export const SCHEMA_VERSION = 1;
+export const SUPPORTED_SCHEMAS = [1, 2] as const;
 export const MAX_REMOTE_BYTES = 64 * 1024;
 const REPO_NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_STAT_COUNT = 10_000_000;
+const MAX_CALENDAR_TOTAL = 100_000;
+const MAX_CALENDAR_WEEKS = 53;
+const MAX_DAY_CONTRIBUTIONS = 1000;
 
 const VALID_SKILL_TAGS = new Set<SkillTag>(['SHIPPED']);
 
@@ -311,14 +318,75 @@ export function mergeRemotePayload(base: ProfileData, raw: unknown): ProfileData
   return next;
 }
 
-export function parseGitHubStatsSnapshot(
-  raw: unknown,
-  expectedUsername: string
-): GitHubStatsSnapshot | null {
-  if (!isRecord(raw) || raw.schemaVersion !== SCHEMA_VERSION) {
+function isValidIsoDateOnly(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function isValidPastTimestamp(rawValue: unknown): string | undefined {
+  if (typeof rawValue !== 'string') return undefined;
+  const clean = sanitizeText(rawValue);
+  if (!clean) return undefined;
+  const ts = Date.parse(clean);
+  if (Number.isNaN(ts) || ts > Date.now()) return undefined;
+  return clean;
+}
+
+export function parseGitHubCalendar(raw: unknown): GitHubCalendar | null {
+  if (!isRecord(raw)) return null;
+
+  const total = raw.totalContributions;
+  if (
+    typeof total !== 'number' ||
+    !Number.isInteger(total) ||
+    total < 0 ||
+    total > MAX_CALENDAR_TOTAL
+  ) {
     return null;
   }
 
+  if (!Array.isArray(raw.weeks)) return null;
+  const rawWeeks =
+    raw.weeks.length > MAX_CALENDAR_WEEKS ? raw.weeks.slice(-MAX_CALENDAR_WEEKS) : raw.weeks;
+
+  const weeks: GitHubCalendarWeek[] = [];
+  for (const item of rawWeeks) {
+    if (!isRecord(item)) return null;
+    const firstDay = sanitizeText(item.firstDay);
+    if (!firstDay || !isValidIsoDateOnly(firstDay)) return null;
+
+    if (!Array.isArray(item.days) || item.days.length !== 7) return null;
+    const days: number[] = [];
+    for (const dayCount of item.days) {
+      if (
+        typeof dayCount !== 'number' ||
+        !Number.isInteger(dayCount) ||
+        dayCount < 0 ||
+        dayCount > MAX_DAY_CONTRIBUTIONS
+      ) {
+        return null;
+      }
+      days.push(dayCount);
+    }
+
+    weeks.push({
+      firstDay,
+      days: days as [number, number, number, number, number, number, number],
+    });
+  }
+
+  return {
+    totalContributions: total,
+    weeks,
+  };
+}
+
+function parseBaseGitHubStats(
+  raw: Record<string, unknown>,
+  expectedUsername: string,
+  schemaVersion: number
+): GitHubStatsSnapshot | null {
   const username = sanitizeText(raw.username);
   if (!username || username.toLowerCase() !== expectedUsername.toLowerCase()) {
     return null;
@@ -346,16 +414,19 @@ export function parseGitHubStatsSnapshot(
     if (!name || !REPO_NAME_RE.test(name)) continue;
     const stars = isNonNegInt(item.stars) ? item.stars : 0;
     const language = item.language ? sanitizeText(item.language) || null : null;
+    const rawPushedAt = typeof item.pushedAt === 'string' ? sanitizeText(item.pushedAt) : '';
+    const pushedAt = rawPushedAt && !Number.isNaN(Date.parse(rawPushedAt)) ? rawPushedAt : undefined;
     repos.push({
       name,
       stars,
       language,
+      ...(pushedAt ? { pushedAt } : {}),
     });
     if (repos.length >= 4) break;
   }
 
   return {
-    schemaVersion: SCHEMA_VERSION,
+    schemaVersion,
     username,
     updatedAt,
     publicRepos: raw.publicRepos,
@@ -363,6 +434,52 @@ export function parseGitHubStatsSnapshot(
     following: raw.following,
     repos,
   };
+}
+
+export function parseGitHubStatsSnapshotV2(
+  raw: unknown,
+  expectedUsername: string
+): GitHubStatsSnapshot | null {
+  if (!isRecord(raw) || raw.schemaVersion !== 2) {
+    return null;
+  }
+
+  const base = parseBaseGitHubStats(raw, expectedUsername, 2);
+  if (!base) return null;
+
+  const createdAt = isValidPastTimestamp(raw.createdAt);
+
+  let calendar: GitHubCalendar | undefined;
+  if (raw.calendar !== undefined && raw.calendar !== null) {
+    const parsedCalendar = parseGitHubCalendar(raw.calendar);
+    if (!parsedCalendar) return null;
+    calendar = parsedCalendar;
+  }
+
+  return {
+    ...base,
+    ...(createdAt ? { createdAt } : {}),
+    ...(calendar ? { calendar } : {}),
+  };
+}
+
+export function parseGitHubStatsSnapshot(
+  raw: unknown,
+  expectedUsername: string
+): GitHubStatsSnapshot | null {
+  if (
+    !isRecord(raw) ||
+    typeof raw.schemaVersion !== 'number' ||
+    !(SUPPORTED_SCHEMAS as readonly number[]).includes(raw.schemaVersion)
+  ) {
+    return null;
+  }
+
+  if (raw.schemaVersion === 2) {
+    return parseGitHubStatsSnapshotV2(raw, expectedUsername);
+  }
+
+  return parseBaseGitHubStats(raw, expectedUsername, SCHEMA_VERSION);
 }
 
 async function readResponseWithLimit(

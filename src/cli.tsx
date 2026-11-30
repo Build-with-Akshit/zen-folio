@@ -25,6 +25,7 @@ function parseArgs(argv: string[]): ParseResult {
   const options: CliOptions = {
     theme: 'cyber-zen',
     skipBoot: false,
+    noAnim: false,
   };
 
   for (const arg of argv) {
@@ -47,6 +48,9 @@ function parseArgs(argv: string[]): ParseResult {
       case '--no-boot':
         options.skipBoot = true;
         break;
+      case '--no-anim':
+        options.noAnim = true;
+        break;
       default:
         return { action: 'error', message: `Unknown option: ${arg}` };
     }
@@ -67,6 +71,7 @@ function printHelp(): void {
       '  --matrix      Use Matrix green theme',
       '  --breach      Use Breach red-team theme',
       '  --no-boot     Skip startup boot sequence',
+      '  --no-anim     Disable Overview animations and live uptime ticker',
       '  -v, --version Print package version',
       '  -h, --help    Show this help message',
       '',
@@ -154,7 +159,11 @@ async function main(): Promise<void> {
 
   try {
     appInstance = render(
-      <App initialTheme={parsed.options.theme} skipBoot={parsed.options.skipBoot} />,
+      <App
+        initialTheme={parsed.options.theme}
+        skipBoot={parsed.options.skipBoot}
+        noAnim={parsed.options.noAnim}
+      />,
       { exitOnCtrlC: true }
     );
     await appInstance.waitUntilExit();
