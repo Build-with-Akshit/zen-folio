@@ -92,14 +92,14 @@ export const RepoIndex: React.FC<RepoIndexProps> = ({
           // Use '❯' (string-width 1) instead of '▶' (string-width 2) so active row never overflows.
           const marker = active ? '❯' : '▸';
           const nameCol = fitText(repo.name, nameColWidth, false).padEnd(nameColWidth + 1);
-          // Bug 1 fix: never invent "Docs" when language is null — keep blank.
+          // Never invent "Docs" when language is null — keep blank.
           const rawLang = repo.language ? sanitizeText(repo.language) : '';
           const langCol = showLang
             ? rawLang
               ? fitText(rawLang, FIXED_LANG_WIDTH, false).padEnd(FIXED_LANG_WIDTH)
               : ' '.repeat(FIXED_LANG_WIDTH)
             : '';
-          // Bug 2 fix: only display stars when > 0.
+          // Only display stars when > 0.
           const starCol =
             starWidth > 0
               ? repo.stars > 0

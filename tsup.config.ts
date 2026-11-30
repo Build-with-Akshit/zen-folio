@@ -9,7 +9,7 @@ export default defineConfig({
   target: 'node18',
   platform: 'node',
   clean: true,
-  minify: true,
+  minify: false,
   sourcemap: false,
   dts: false,
   define: {

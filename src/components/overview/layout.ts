@@ -1,7 +1,7 @@
 import { displayWidth, splitGraphemes } from '../../textWrap.js';
 import type { Project } from '../../types.js';
 
-export interface OverviewLayout {
+interface OverviewLayout {
   cols: number;
   rows: number;
   viewportWidth: number;

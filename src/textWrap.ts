@@ -70,7 +70,7 @@ function isEmojiWideCodePoint(cp: number): boolean {
   );
 }
 
-export function graphemeWidth(grapheme: string): number {
+function graphemeWidth(grapheme: string): number {
   if (!grapheme) return 0;
 
   if ((grapheme.includes('\ufe0f') || grapheme.includes('\u200d')) && EXTENDED_PICTOGRAPHIC_RE.test(grapheme)) {

@@ -2,7 +2,7 @@ import { sanitizeText } from './remote.js';
 import { displayWidth, padEndDisplay, wrapTextLines } from './textWrap.js';
 import type { ProfileData, Project, SkillItem, SkillTag } from './types.js';
 
-export interface IndexedSkill {
+interface IndexedSkill {
   index: number;
   groupIndex: number;
   itemIndex: number;
@@ -13,7 +13,7 @@ export interface IndexedSkill {
   relatedProjects: Project[];
 }
 
-export interface LsmodRow {
+interface LsmodRow {
   key: string;
   kind: 'group' | 'skill-head' | 'skill-cont';
   skillIndex?: number;

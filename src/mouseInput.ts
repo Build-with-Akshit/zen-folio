@@ -9,9 +9,9 @@ const SGR_COMPLETE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
 const SGR_PREFIX_RE = /^\x1b\[<[\d;]*$/;
 const SGR_MALFORMED_RE = /^\x1b\[<[\d;]*/;
 
-export type WheelDirection = 'up' | 'down';
+type WheelDirection = 'up' | 'down';
 
-export interface MouseWheelEvent {
+interface MouseWheelEvent {
   direction: WheelDirection;
   button: number;
   x: number;
@@ -20,7 +20,7 @@ export interface MouseWheelEvent {
 
 export type WheelListener = (event: MouseWheelEvent) => void;
 
-export interface SgrMouseFilter {
+interface SgrMouseFilter {
   push: (chunk: string) => void;
   flushPending: () => void;
   dispose: () => void;

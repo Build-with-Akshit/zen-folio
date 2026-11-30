@@ -145,7 +145,7 @@ const MONTH_INDEX: Record<string, number> = {
  * "18 Nov 2025 – 18 Nov 2029") into UTC ms (using start/issue date for ranges)
  * for descending chronological sorting.
  */
-export function parseAchievementDateMs(rawDate: string | undefined): number {
+function parseAchievementDateMs(rawDate: string | undefined): number {
   if (!rawDate) return 0;
   const startPart = rawDate.split(/[–—]|(?:\s+-\s+)/)[0]?.trim() ?? '';
   if (!startPart) return 0;

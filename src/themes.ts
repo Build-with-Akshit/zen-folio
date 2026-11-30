@@ -1,8 +1,8 @@
 import type { Theme, ThemeId } from './types.js';
 
-export const THEME_ORDER: readonly ThemeId[] = ['cyber-zen', 'matrix', 'breach'];
+const THEME_ORDER: readonly ThemeId[] = ['cyber-zen', 'matrix', 'breach'];
 
-export const THEMES: Record<ThemeId, Theme> = {
+const THEMES: Record<ThemeId, Theme> = {
   'cyber-zen': {
     id: 'cyber-zen',
     name: 'CYBER-ZEN',

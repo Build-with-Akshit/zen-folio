@@ -137,7 +137,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     }
   }, [statsStatus, actionNote]);
 
-  // Stage 4: Typewriter title animation (~0.8s)
+  // Typewriter title animation (~0.8s)
   useEffect(() => {
     if (animPhase !== 'typewriter') return;
     if (animDisabled || animAlreadyPlayed) {
@@ -184,7 +184,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     onAnimComplete,
   ]);
 
-  // Stage 4: Column-by-column heatmap fill animation (~1.0s) after typewriter finishes
+  // Column-by-column heatmap fill animation (~1.0s) after typewriter finishes
   useEffect(() => {
     if (animPhase !== 'heatmap') return;
     const totalCols = visibleWeeks.length;
@@ -212,7 +212,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     return () => clearInterval(timer);
   }, [animPhase, animDisabled, visibleWeeks.length, onAnimComplete]);
 
-  // Stage 4: Uptime 1s ticker ONLY after animations settle & never when disabled
+  // Uptime 1s ticker, only after animations settle and never when disabled
   useEffect(() => {
     if (
       animDisabled ||
@@ -362,7 +362,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       const repos = githubStats?.repos ?? [];
 
-      // Heatmap navigation
       if (effectiveFocusPane === 'heatmap' && visibleWeeks.length > 0) {
         const shownCount = visibleWeeks.length;
         const safeOffset = Math.min(weekOffsetFromEnd, shownCount - 1);
@@ -424,7 +423,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         }
       }
 
-      // Repo index navigation (or offline fallback)
       if (key.leftArrow) {
         setActionNote('');
         if (visibleWeeks.length > 0) {

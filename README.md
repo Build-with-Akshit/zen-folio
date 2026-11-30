@@ -15,6 +15,7 @@ npx @zen-folio/akshit
 | `--breach` | Red-team crimson palette |
 | `--no-boot` | Skip startup boot sequence |
 | `--no-anim` | Disable Overview animations and live uptime ticker |
+| `--no-mouse` | Disable SGR mouse reporting (use if wheel events appear as literal characters in your terminal) |
 | `-v, --version` | Print package version |
 | `-h, --help` | Show CLI usage |
 
@@ -38,6 +39,7 @@ npx @zen-folio/akshit
 | `t` | Cycle active theme live |
 | `/` | Jump directly into Mini-Shell input mode |
 | `q`, `Ctrl+C` | Exit and restore original terminal screen and cursor |
+| Mouse wheel / `PgUp` / `PgDn` (in Shell) | Scroll shell history (`▲ N lines above` indicator); typing any key jumps back to bottom. Use `Shift+drag` to select text. Pass `--no-mouse` if wheel events appear as literal characters. |
 
 ### Mini-Shell Commands
 
@@ -61,9 +63,9 @@ On launch, the CLI fetches [`portfolio.json`](https://raw.githubusercontent.com/
 
 `[1] Home` merges Akshit's identity console with GitHub activity without hitting GitHub's unauthenticated `60 req/hr` per-IP limit or shipping any token inside the npm package:
 
-- [`.github/workflows/sync-github-stats.yml`](.github/workflows/sync-github-stats.yml) runs on GitHub Actions every 6 hours (with `concurrency` protection and manual `workflow_dispatch`), force-pushing a single-commit snapshot (`github-stats.json`) onto the orphan `stats` branch.
+- [`.github/workflows/sync-github-stats.yml`](https://github.com/Build-with-Akshit/zen-folio/blob/master/.github/workflows/sync-github-stats.yml) runs on GitHub Actions every 6 hours (with `concurrency` protection and manual `workflow_dispatch`), force-pushing a single-commit snapshot (`github-stats.json`) onto the orphan `stats` branch.
 - **Schema v2 & v1 compatibility:** when configured with `GH_PAT` (`read:user`), the Action queries GraphQL `contributionCalendar` + `createdAt` alongside REST repo `pushed_at` timestamps and emits `schemaVersion: 2`. If GraphQL is unavailable or unconfigured, it degrades cleanly to `schemaVersion: 1` (identity + repo list without heatmap or uptime).
-- **Sequential fetch & validation:** on startup, the client runs `fetchRemoteGitHubStats()` (`raw.githubusercontent.com` first `~1.5s`, fallback to `cdn.jsdelivr.net` mirror within `5s`), enforces the `64 KB` cap, validates `SUPPORTED_SCHEMAS` (`1` and `2`), calendar bounds (`<= 53` weeks, `7` integers `0..1000` per week, `totalContributions <= 100,000`), past `createdAt`, valid `pushedAt`, and `^[A-Za-z0-9._-]{1,100}$` repo names, caching for 5 minutes in memory.
+- **Sequential fetch & validation:** on startup, the client runs `fetchRemoteGitHubStats()` (`raw.githubusercontent.com` first `~1.5s`, fallback to `cdn.jsdelivr.net` mirror within `8s` total), enforces the `64 KB` cap, validates `SUPPORTED_SCHEMAS` (`1` and `2`), calendar bounds (`<= 53` weeks, `7` integers `0..1000` per week, `totalContributions <= 100,000`), past `createdAt`, valid `pushedAt`, and `^[A-Za-z0-9._-]{1,100}$` repo names, caching for 5 minutes in memory.
 - **Honest empty states:** `language: null` renders blank, `stars === 0` is omitted, and offline snapshots fail cleanly with zero fabricated numbers.
 
 ## Network & Privacy
@@ -92,7 +94,7 @@ On launch, the CLI fetches [`portfolio.json`](https://raw.githubusercontent.com/
 
 - **GitHub Actions (`actions/checkout@v4`, `actions/setup-node@v4`)**: Scheduled `github-stats.json` snapshot sync (`stats` orphan branch).
 - **Node.js `fetch` + `AbortController`** (Node `>=18`): Non-blocking GitHub telemetry and `portfolio.json` sync with bounded byte reading (`64 KB`).
-- **ANSI Escape Sequences**: Alternate screen buffer (`\x1b[?1049h` / `\x1b[?1049l`), alternate scroll guard (`\x1b[?1007s\x1b[?1007l`), and cursor visibility (`\x1b[?25l` / `\x1b[?25h`) with `finally` and signal cleanup (`SIGINT`, `SIGTERM`, `exit`, `uncaughtException`, `unhandledRejection`).
+- **ANSI Escape Sequences**: Alternate screen buffer (`\x1b[?1049h` / `\x1b[?1049l`), alternate scroll guard (`\x1b[?1007s\x1b[?1007l`), and cursor visibility (`\x1b[?25l` / `\x1b[?25h`) with `finally` and signal cleanup (`SIGINT`, `SIGTERM`, `exit`, `uncaughtException`, `unhandledRejection`). SGR mouse reporting (`\x1b[?1000h\x1b[?1006h` / `\x1b[?1000l\x1b[?1006l`) is enabled only while `[5] Shell` is active, enabling mouse-wheel scroll with the `▲ N lines above` indicator. Pass `--no-mouse` to disable if your terminal forwards wheel events as literal characters.
 
 ## Local Development
 

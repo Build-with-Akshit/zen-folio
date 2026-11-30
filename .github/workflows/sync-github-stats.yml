@@ -4,12 +4,6 @@ on:
   schedule:
     - cron: '0 */6 * * *'
   workflow_dispatch:
-  push:
-    branches:
-      - master
-    paths:
-      - '.github/workflows/sync-github-stats.yml'
-      - '.github/scripts/sync-github-stats.mjs'
 
 permissions:
   contents: write

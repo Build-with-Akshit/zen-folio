@@ -5,20 +5,20 @@ import type { GitHubCalendar, GitHubCalendarWeek, Theme } from '../../types.js';
 import { fitText } from './layout.js';
 
 // High-contrast 5-tier glyphs: visible dot '·' on 0-commit days, stepped solid blocks for activity.
-export const HEATMAP_CHARS = ['·', '░', '▒', '▓', '█'] as const;
+const HEATMAP_CHARS = ['·', '░', '▒', '▓', '█'] as const;
 const DAY_INDEX_LABELS: Record<number, 'Mon' | 'Wed' | 'Fri'> = {
   1: 'Mon',
   3: 'Wed',
   5: 'Fri',
 };
 
-export interface HeatmapQuartiles {
+interface HeatmapQuartiles {
   q1: number;
   q2: number;
   q3: number;
 }
 
-export function computeQuartiles(weeks: GitHubCalendarWeek[]): HeatmapQuartiles {
+function computeQuartiles(weeks: GitHubCalendarWeek[]): HeatmapQuartiles {
   const nonZero: number[] = [];
   for (const w of weeks) {
     for (const c of w.days) {
@@ -34,7 +34,7 @@ export function computeQuartiles(weeks: GitHubCalendarWeek[]): HeatmapQuartiles 
   };
 }
 
-export function getHeatLevel(count: number, quartiles: HeatmapQuartiles): 0 | 1 | 2 | 3 | 4 {
+function getHeatLevel(count: number, quartiles: HeatmapQuartiles): 0 | 1 | 2 | 3 | 4 {
   if (count <= 0) return 0;
   if (count <= quartiles.q1) return 1;
   if (count <= quartiles.q2) return 2;
@@ -42,7 +42,7 @@ export function getHeatLevel(count: number, quartiles: HeatmapQuartiles): 0 | 1 
   return 4;
 }
 
-export function buildMonthHeaderRow(
+function buildMonthHeaderRow(
   weeks: GitHubCalendarWeek[],
   indentCols: number,
   cellWidth = 1

@@ -4,7 +4,7 @@
   "description": "Interactive terminal portfolio of Akshit",
   "type": "module",
   "bin": {
-    "akshit": "./dist/cli.js"
+    "akshit": "dist/cli.js"
   },
   "files": [
     "dist"
@@ -19,12 +19,14 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "start": "node dist/cli.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run typecheck && npm run build"
   },
   "keywords": [
     "portfolio",
     "tui",
     "cli",
+    "terminal",
     "akshit",
     "zen-folio"
   ],
