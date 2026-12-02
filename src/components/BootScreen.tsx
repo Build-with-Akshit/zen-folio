@@ -18,8 +18,8 @@ type LogEntry =
   | { kind: 'pending'; action: string; subject: string }
   | { kind: 'ok'; action: string; subject: string; sync?: boolean };
 
-const STEP_INTERVAL_MS = 85;
-const FINISH_SETTLE_MS = 180;
+const STEP_INTERVAL_MS = 65;
+const FINISH_SETTLE_MS = 160;
 
 export const BootScreen: React.FC<BootScreenProps> = ({
   theme,

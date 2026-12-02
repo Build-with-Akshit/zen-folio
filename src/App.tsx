@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import { AchievementsView } from './components/AchievementsView.js';
 import { BootScreen, type RemoteSyncStatus } from './components/BootScreen.js';
@@ -7,6 +7,7 @@ import { ProjectsView } from './components/ProjectsView.js';
 import { ShellView } from './components/ShellView.js';
 import { SkillsView } from './components/SkillsView.js';
 import { PROFILE } from './data/profile.js';
+import { getBundledGitHubSnapshot } from './data/snapshot.js';
 import type { MouseStdinController } from './mouseInput.js';
 import { fetchRemoteGitHubStats, fetchRemoteProfile } from './remote.js';
 import { getNextThemeId, getTheme } from './themes.js';
@@ -37,15 +38,21 @@ const statsSessionCache = new Map<
 type FocusArea = 'nav' | 'content';
 
 type StatsFetchState =
-  | { status: 'loading'; data: null; source: undefined }
-  | { status: 'ready'; data: GitHubStatsSnapshot; source: RemoteDataSource }
-  | { status: 'unavailable'; data: null; source: undefined };
+  | { status: 'loading'; data: null; source: undefined; isSnapshot: false }
+  | {
+      status: 'ready';
+      data: GitHubStatsSnapshot;
+      source?: RemoteDataSource;
+      isSnapshot: boolean;
+    }
+  | { status: 'unavailable'; data: null; source: undefined; isSnapshot: false };
 
 interface AppProps {
   initialTheme?: ThemeId;
   skipBoot?: boolean;
   noAnim?: boolean;
   noMouse?: boolean;
+  noGlow?: boolean;
   mouseController?: MouseStdinController;
 }
 
@@ -61,6 +68,7 @@ export const App: React.FC<AppProps> = ({
   skipBoot = false,
   noAnim = false,
   noMouse = false,
+  noGlow = false,
   mouseController,
 }) => {
   const { exit } = useApp();
@@ -73,6 +81,7 @@ export const App: React.FC<AppProps> = ({
     status: 'loading',
     data: null,
     source: undefined,
+    isSnapshot: false,
   });
   const [statsRefreshTick, setStatsRefreshTick] = useState(0);
   const [overviewAnimDone, setOverviewAnimDone] = useState(noAnim);
@@ -85,6 +94,7 @@ export const App: React.FC<AppProps> = ({
     () => PROFILE.projects[0]?.id ?? 'dropthing'
   );
   const [shellLocked, setShellLocked] = useState(false);
+  const shellLockedRef = useRef(false);
   const [dims, setDims] = useState(() => getTerminalSize(stdout));
 
   const theme = getTheme(themeId);
@@ -94,7 +104,17 @@ export const App: React.FC<AppProps> = ({
     let cancelled = false;
     const controller = new AbortController();
 
-    void fetchRemoteProfile(PROFILE, undefined, 2000, controller.signal).then((result) => {
+    void fetchRemoteProfile(
+      PROFILE,
+      undefined,
+      6000,
+      controller.signal,
+      (upgrade) => {
+        if (cancelled) return;
+        setProfile(upgrade.data);
+        setRemoteStatus(upgrade.source);
+      }
+    ).then((result) => {
       if (cancelled) return;
       if (result) {
         setProfile(result.data);
@@ -119,39 +139,88 @@ export const App: React.FC<AppProps> = ({
         status: 'ready',
         data: cached.stats,
         source: cached.source,
+        isSnapshot: false,
       });
       return;
     }
 
-    setStatsState({ status: 'loading', data: null, source: undefined });
+    setStatsState({ status: 'loading', data: null, source: undefined, isSnapshot: false });
     const controller = new AbortController();
-    const guard = setTimeout(() => controller.abort(), 8500);
+    let retryController: AbortController | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const guard = setTimeout(() => controller.abort(), 8200);
     let cancelled = false;
 
-    void fetchRemoteGitHubStats(username, undefined, 8000, controller.signal)
+    const applyLiveStats = (data: GitHubStatsSnapshot, source: RemoteDataSource) => {
+      if (cancelled) return;
+      statsSessionCache.set(username, {
+        stats: data,
+        source,
+        cachedAt: Date.now(),
+      });
+      setStatsState({
+        status: 'ready',
+        data,
+        source,
+        isSnapshot: false,
+      });
+    };
+
+    void fetchRemoteGitHubStats(username, undefined, 7500, controller.signal, (upgrade) => {
+      applyLiveStats(upgrade.data, upgrade.source);
+    })
       .then((result) => {
         if (cancelled) return;
-        if (!result) {
-          setStatsState({ status: 'unavailable', data: null, source: undefined });
+        if (result) {
+          applyLiveStats(result.data, result.source);
           return;
         }
-        statsSessionCache.set(username, {
-          stats: result.data,
-          source: result.source,
-          cachedAt: Date.now(),
-        });
-        setStatsState({
-          status: 'ready',
-          data: result.data,
-          source: result.source,
-        });
+
+        const snapshot = getBundledGitHubSnapshot(username);
+        if (snapshot) {
+          setStatsState({
+            status: 'ready',
+            data: snapshot,
+            source: undefined,
+            isSnapshot: true,
+          });
+        } else {
+          setStatsState({
+            status: 'unavailable',
+            data: null,
+            source: undefined,
+            isSnapshot: false,
+          });
+        }
+
+        // Single quiet retry 3s after initial failure; manual [r] remains explicit afterwards.
+        if (statsRefreshTick === 0) {
+          retryTimer = setTimeout(() => {
+            if (cancelled) return;
+            retryController = new AbortController();
+            void fetchRemoteGitHubStats(
+              username,
+              undefined,
+              7500,
+              retryController.signal,
+              (upgrade) => {
+                applyLiveStats(upgrade.data, upgrade.source);
+              }
+            ).then((retryResult) => {
+              if (cancelled || !retryResult) return;
+              applyLiveStats(retryResult.data, retryResult.source);
+            });
+          }, 3000);
+        }
       })
       .finally(() => clearTimeout(guard));
 
     return () => {
       cancelled = true;
       clearTimeout(guard);
+      if (retryTimer) clearTimeout(retryTimer);
       controller.abort();
+      retryController?.abort();
     };
   }, [profile.githubUsername, statsRefreshTick]);
 
@@ -214,6 +283,10 @@ export const App: React.FC<AppProps> = ({
 
   useInput(
     (input, key) => {
+      if (!tooSmall && shellLockedRef.current) {
+        return;
+      }
+
       if (input === 'q' || (key.ctrl && input === 'c')) {
         exit();
         return;
@@ -229,6 +302,7 @@ export const App: React.FC<AppProps> = ({
       }
 
       if (input === '/') {
+        shellLockedRef.current = true;
         setActiveTab(4);
         setFocusArea('content');
         setShellLocked(true);
@@ -263,6 +337,7 @@ export const App: React.FC<AppProps> = ({
 
       if (key.return || key.rightArrow || (input === 'l' && activeTab !== 0)) {
         if (activeTab === 4) {
+          shellLockedRef.current = true;
           setFocusArea('content');
           setShellLocked(true);
           return;
@@ -308,7 +383,7 @@ export const App: React.FC<AppProps> = ({
         selectTab(Number(input) - 1);
       }
     },
-    { isActive: tooSmall || (!booting && !shellLocked) }
+    { isActive: tooSmall || !booting }
   );
 
   if (tooSmall) {
@@ -452,11 +527,13 @@ export const App: React.FC<AppProps> = ({
               githubStats={statsState.data}
               statsStatus={statsState.status}
               statsSource={statsState.source}
+              statsIsSnapshot={statsState.isSnapshot}
               isTabActive={homeTabActive}
               isFocused={contentFocused}
               focusPane={homeFocusPane}
               onChangeFocusPane={setHomeFocusPane}
               noAnim={noAnim}
+              noGlow={noGlow}
               animAlreadyPlayed={overviewAnimDone}
               onAnimComplete={markOverviewAnimDone}
               onExitFocus={() => setFocusArea('nav')}
@@ -504,6 +581,7 @@ export const App: React.FC<AppProps> = ({
               subscribeWheel={mouseController?.subscribeWheel}
               onSwitchTheme={switchTheme}
               onExitShellMode={() => {
+                shellLockedRef.current = false;
                 setShellLocked(false);
                 setFocusArea('nav');
               }}

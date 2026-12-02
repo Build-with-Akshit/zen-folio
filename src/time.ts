@@ -20,6 +20,7 @@ const MONTH_NAMES = [
 export function formatGitHubUptime(
   createdAtIso: string | undefined,
   nowMs = Date.now(),
+  includeTime = true,
   includeSeconds = true
 ): string | null {
   if (!createdAtIso) return null;
@@ -65,8 +66,12 @@ export function formatGitHubUptime(
   if (months > 0 || years > 0) dateParts.push(`${months}m`);
   dateParts.push(`${days}d`);
 
-  if (!includeSeconds) {
+  if (!includeTime) {
     return dateParts.join(' ');
+  }
+
+  if (!includeSeconds) {
+    return `${dateParts.join(' ')} ${hours}h ${String(mins).padStart(2, '0')}m`;
   }
 
   const hh = String(hours).padStart(2, '0');

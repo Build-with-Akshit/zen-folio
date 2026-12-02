@@ -1,11 +1,18 @@
+import process from 'node:process';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, useStdout } from 'ink';
+import { AKSHIT_ASCII, buildBannerRows, supportsTruecolor } from '../banner.js';
 import type { WheelListener } from '../mouseInput.js';
-import { safeOpenEmail, safeOpenUrl, sanitizeText } from '../remote.js';
+import { getRemoteDiagnostics, safeOpenEmail, safeOpenUrl, sanitizeText } from '../remote.js';
 import { displayWidth, wrapTextLines } from '../textWrap.js';
 import { sortAchievementsByDateDesc } from '../time.js';
-import type { ProfileData, Theme, ThemeId } from '../types.js';
-import { AKSHIT_ASCII } from './overview/IdentityPanel.js';
+import type {
+  EndpointDiag,
+  HostAttemptDiag,
+  ProfileData,
+  Theme,
+  ThemeId,
+} from '../types.js';
 
 interface ShellEntry {
   kind: 'cmd' | 'heading' | 'banner' | 'kv' | 'out' | 'accent' | 'error';
@@ -44,6 +51,7 @@ const KNOWN_COMMANDS = [
   'open dropthing',
   'open ip-map',
   'neofetch',
+  'diag',
   'theme',
   'sudo hire akshit',
   'clear',
@@ -58,10 +66,44 @@ const HELP_ROWS: ReadonlyArray<readonly [string, string]> = [
   ['achievements', 'Milestones sorted newest-first'],
   ['open <target>', 'github | linkedin | leetcode | email | dropthing | ip-map'],
   ['neofetch', 'System banner & specs'],
+  ['diag', 'CDN host status, latency & source'],
   ['theme [name]', 'Switch theme (cyber-zen | matrix | breach)'],
   ['sudo hire akshit', 'Direct contact card'],
   ['clear / exit', 'Clear screen (Ctrl+L) or return to nav'],
 ];
+
+function formatHostAttempt(attempt: HostAttemptDiag): string {
+  const msPart = typeof attempt.ms === 'number' ? ` (${attempt.ms}ms)` : '';
+  const httpPart =
+    attempt.status === 'http-error' && typeof attempt.httpStatus === 'number'
+      ? ` ${attempt.httpStatus}`
+      : '';
+  return `${attempt.status}${httpPart}${msPart}`;
+}
+
+function formatEndpointDiag(name: string, diag: EndpointDiag | null): ShellEntry[] {
+  if (!diag) {
+    return [{ kind: 'kv', label: `  ${name.padEnd(18)} `, text: 'not checked yet' }];
+  }
+  const updated = diag.updatedAt ? ` · updated ${diag.updatedAt}` : '';
+  return [
+    {
+      kind: 'kv',
+      label: `  ${name.padEnd(18)} `,
+      text: `source: ${diag.chosen}${updated}`,
+    },
+    {
+      kind: 'kv',
+      label: '    raw              ',
+      text: formatHostAttempt(diag.raw),
+    },
+    {
+      kind: 'kv',
+      label: '    mirror           ',
+      text: formatHostAttempt(diag.mirror),
+    },
+  ];
+}
 
 function wrapShellEntries(entries: readonly ShellEntry[], width: number): RenderedRow[] {
   const safeWidth = Math.max(24, width);
@@ -70,7 +112,7 @@ function wrapShellEntries(entries: readonly ShellEntry[], width: number): Render
   for (const entry of entries) {
     if (entry.kind === 'banner') {
       // Preserve leading and internal spacing for preformatted ASCII art.
-      rows.push({ kind: 'banner', text: entry.text });
+      rows.push({ kind: 'banner', label: entry.label, text: entry.text });
       continue;
     }
 
@@ -118,6 +160,7 @@ export const ShellView: React.FC<ShellViewProps> = ({
   onSwitchTheme,
   onExitShellMode,
 }) => {
+  const { stdout } = useStdout();
   const [input, setInput] = useState('');
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
@@ -129,6 +172,18 @@ export const ShellView: React.FC<ShellViewProps> = ({
       text: 'zen-folio mini-shell. Type "help" for commands, [Tab] to complete, [Esc] to return.',
     },
   ]);
+
+  const neofetchBannerRows = useMemo(
+    () =>
+      buildBannerRows({
+        theme,
+        tier: 'standard',
+        truecolor: supportsTruecolor(stdout),
+        noColor: Boolean(process.env.NO_COLOR),
+        noGlow: true,
+      }),
+    [theme, stdout]
+  );
 
   const sortedAchievements = useMemo(
     () => sortAchievementsByDateDesc(profile.achievements),
@@ -236,6 +291,16 @@ export const ShellView: React.FC<ShellViewProps> = ({
       return;
     }
 
+    if (lower === 'diag') {
+      const diag = getRemoteDiagnostics();
+      appendOutput(trimmed, [
+        { kind: 'heading', text: 'NETWORK DIAGNOSTICS' },
+        ...formatEndpointDiag('portfolio.json', diag.profile),
+        ...formatEndpointDiag('github-stats.json', diag.stats),
+      ]);
+      return;
+    }
+
     if (lower === 'whoami') {
       appendOutput(trimmed, [
         { kind: 'heading', text: `${sanitizeText(profile.name)} — ${sanitizeText(profile.college)}` },
@@ -301,7 +366,11 @@ export const ShellView: React.FC<ShellViewProps> = ({
     if (lower === 'neofetch') {
       const bannerEntries: ShellEntry[] =
         viewportWidth >= 46
-          ? AKSHIT_ASCII.map((l) => ({ kind: 'banner', text: l }))
+          ? AKSHIT_ASCII.map((l, rowIdx) => ({
+              kind: 'banner',
+              label: String(rowIdx),
+              text: l,
+            }))
           : [{ kind: 'heading', text: `${profile.name.toUpperCase()} (@${profile.githubUsername})` }];
       const infoEntries: ShellEntry[] = profile.specs.slice(0, 4).map(([k, v]) => ({
         kind: 'kv',
@@ -525,6 +594,18 @@ export const ShellView: React.FC<ShellViewProps> = ({
             );
           }
           if (row.kind === 'banner') {
+            const spans = neofetchBannerRows[Number(row.label ?? -1)];
+            if (spans && spans.length > 0) {
+              return (
+                <Text key={idx}>
+                  {spans.map((span, spanIdx) => (
+                    <Text key={spanIdx} color={span.fg} bold={Boolean(span.bold)}>
+                      {span.text}
+                    </Text>
+                  ))}
+                </Text>
+              );
+            }
             return (
               <Text key={idx} color={theme.primary} bold>
                 {row.text}

@@ -57,6 +57,35 @@ export interface PortfolioLinks {
 
 export type RemoteDataSource = 'raw' | 'mirror';
 
+export type HostDiagStatus =
+  | 'pending'
+  | 'ok'
+  | 'timeout'
+  | 'http-error'
+  | 'invalid'
+  | 'error'
+  | 'aborted'
+  | 'skipped';
+
+export interface HostAttemptDiag {
+  status: HostDiagStatus;
+  ms?: number;
+  httpStatus?: number;
+}
+
+export interface EndpointDiag {
+  raw: HostAttemptDiag;
+  mirror: HostAttemptDiag;
+  chosen: RemoteDataSource | 'none';
+  updatedAt?: string;
+  checkedAt?: string;
+}
+
+export interface RemoteFetchDiagnostics {
+  profile: EndpointDiag | null;
+  stats: EndpointDiag | null;
+}
+
 export interface ProfileData {
   name: string;
   handle: string;
@@ -92,6 +121,7 @@ export interface CliOptions {
   skipBoot: boolean;
   noAnim: boolean;
   noMouse: boolean;
+  noGlow: boolean;
 }
 
 export interface GitHubRepoSummary {

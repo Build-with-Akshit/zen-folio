@@ -30,7 +30,6 @@ export const PROFILE: ProfileData = {
       items: [
         { name: 'JavaScript', tag: 'SHIPPED', context: 'DropThing, Profile APIs, IP Counter' },
         { name: 'HTML / CSS', tag: 'SHIPPED', context: 'DropThing UI, SVG Dashboards' },
-        { name: 'SQL', tag: 'SHIPPED', context: 'DropThing SQLite Queries' },
       ],
     },
     {
@@ -49,7 +48,7 @@ export const PROFILE: ProfileData = {
         { name: 'Supabase S3', tag: 'SHIPPED', context: 'DropThing Object Storage' },
         { name: 'Upstash Redis', tag: 'SHIPPED', context: 'IP Map Counter Store' },
         { name: 'SQLite', tag: 'SHIPPED', context: 'DropThing Locker DB' },
-        { name: 'GitHub Actions', tag: 'SHIPPED', context: 'DropThing Cleanup Cron' },
+        { name: 'GitHub Actions', tag: 'SHIPPED', context: 'zen-folio stats sync' },
       ],
     },
     {

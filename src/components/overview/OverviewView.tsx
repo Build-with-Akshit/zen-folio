@@ -1,6 +1,7 @@
 import process from 'node:process';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { selectBannerTier } from '../../banner.js';
 import { safeOpenEmail, safeOpenUrl } from '../../remote.js';
 import { formatCalendarDayLabel } from '../../time.js';
 import type {
@@ -11,6 +12,7 @@ import type {
 } from '../../types.js';
 import { getVisitorInfo } from '../../visitor.js';
 import type { RemoteSyncStatus } from '../BootScreen.js';
+import { FeaturedWork } from './FeaturedWork.js';
 import { Heatmap } from './Heatmap.js';
 import { IdentityPanel } from './IdentityPanel.js';
 import { getOverviewLayout, matchProjectForRepo } from './layout.js';
@@ -18,7 +20,7 @@ import { RepoIndex } from './RepoIndex.js';
 import { StatusLine } from './StatusLine.js';
 
 type OverviewFocusPane = 'heatmap' | 'repos';
-type AnimPhase = 'typewriter' | 'heatmap' | 'settled';
+type AnimPhase = 'typewriter' | 'heatmap' | 'shimmer' | 'settled';
 
 interface OverviewViewProps {
   profile: ProfileData;
@@ -31,11 +33,13 @@ interface OverviewViewProps {
   githubStats: GitHubStatsSnapshot | null;
   statsStatus: 'loading' | 'ready' | 'unavailable';
   statsSource?: RemoteDataSource;
+  statsIsSnapshot?: boolean;
   isTabActive: boolean;
   isFocused: boolean;
   focusPane: OverviewFocusPane;
   onChangeFocusPane: (pane: OverviewFocusPane) => void;
   noAnim?: boolean;
+  noGlow?: boolean;
   animAlreadyPlayed?: boolean;
   onAnimComplete?: () => void;
   onExitFocus: () => void;
@@ -54,11 +58,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   githubStats,
   statsStatus,
   statsSource,
+  statsIsSnapshot = false,
   isTabActive,
   isFocused,
   focusPane,
   onChangeFocusPane,
   noAnim = false,
+  noGlow = false,
   animAlreadyPlayed = false,
   onAnimComplete,
   onExitFocus,
@@ -66,8 +72,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onJumpToProject,
 }) => {
   const layout = getOverviewLayout(cols, rows, viewportWidth, viewportHeight);
-  const compactMode = !layout.showBanner || viewportHeight < 16;
-  const mediumMode = !compactMode && !layout.spacedHeatmap;
+  const rawCompact = !layout.showBanner || viewportHeight < 16;
+  const mediumMode = !rawCompact && !layout.spacedHeatmap;
+  const bannerTier = rawCompact
+    ? 'wordmark'
+    : selectBannerTier({
+        viewportWidth,
+        viewportHeight,
+        mediumMode,
+        showMonths: layout.showMonths,
+      });
+  const compactMode = rawCompact || bannerTier === 'wordmark';
 
   const animDisabled =
     noAnim || Boolean(process.env.NO_COLOR) || !process.stdout.isTTY;
@@ -83,8 +98,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const [weekOffsetFromEnd, setWeekOffsetFromEnd] = useState(0);
-  const [dayIdx, setDayIdx] = useState(1);
+  const [heatmapCursor, setHeatmapCursor] = useState<{ weekOffset: number; day: number }>({
+    weekOffset: 0,
+    day: 1,
+  });
   const [cursorInitialized, setCursorInitialized] = useState(false);
   const [selectedRepoIdx, setSelectedRepoIdx] = useState(0);
   const [specsExpanded, setSpecsExpanded] = useState(false);
@@ -118,8 +135,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       }
     }
 
-    setWeekOffsetFromEnd(foundOffset);
-    setDayIdx(found ? foundDay : 1);
+    setHeatmapCursor({ weekOffset: foundOffset, day: found ? foundDay : 1 });
     setCursorInitialized(true);
   }, [cursorInitialized, visibleWeeks]);
 
@@ -155,8 +171,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         setAnimPhase('heatmap');
       } else if (statsStatus !== 'loading') {
         setRevealedWeeks(Number.MAX_SAFE_INTEGER);
-        setAnimPhase('settled');
-        onAnimComplete?.();
+        setAnimPhase('shimmer');
       }
       return;
     }
@@ -196,14 +211,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       return;
     }
 
-    const intervalMs = Math.max(25, Math.floor(1000 / totalCols));
+    const intervalMs = Math.max(40, Math.floor(1000 / totalCols));
     const timer = setInterval(() => {
       setRevealedWeeks((prev) => {
         const next = prev + 1;
         if (next >= totalCols) {
           clearInterval(timer);
-          setAnimPhase('settled');
-          onAnimComplete?.();
+          setAnimPhase('shimmer');
           return Number.MAX_SAFE_INTEGER;
         }
         return next;
@@ -213,7 +227,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     return () => clearInterval(timer);
   }, [animPhase, animDisabled, visibleWeeks.length, onAnimComplete]);
 
-  // Uptime 1s ticker, only after animations settle and never when disabled
+  // Refresh uptime once per minute after animations settle so Ink never blinks at 1Hz.
   useEffect(() => {
     if (
       animDisabled ||
@@ -226,7 +240,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
     const timer = setInterval(() => {
       setNowMs(Date.now());
-    }, 1000);
+    }, 60_000);
 
     return () => clearInterval(timer);
   }, [animDisabled, animPhase, isTabActive, githubStats?.createdAt]);
@@ -365,7 +379,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       if (effectiveFocusPane === 'heatmap' && visibleWeeks.length > 0) {
         const shownCount = visibleWeeks.length;
-        const safeOffset = Math.min(weekOffsetFromEnd, shownCount - 1);
+        const clampOffset = (off: number) => Math.max(0, Math.min(off, shownCount - 1));
+        const clampDay = (d: number) => Math.max(0, Math.min(d, 6));
+        const safeOffset = clampOffset(heatmapCursor.weekOffset);
         const curWeekIdx = shownCount - 1 - safeOffset;
 
         if (key.leftArrow || input === 'h') {
@@ -373,7 +389,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             onExitFocus();
             return;
           }
-          setWeekOffsetFromEnd(safeOffset + 1);
+          setHeatmapCursor((p) => {
+            const o = clampOffset(p.weekOffset);
+            return o < shownCount - 1 ? { weekOffset: o + 1, day: clampDay(p.day) } : p;
+          });
           setActionNote('');
           return;
         }
@@ -386,31 +405,34 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             setActionNote('');
             return;
           }
-          setWeekOffsetFromEnd(safeOffset - 1);
+          setHeatmapCursor((p) => {
+            const o = clampOffset(p.weekOffset);
+            return o > 0 ? { weekOffset: o - 1, day: clampDay(p.day) } : p;
+          });
           setActionNote('');
           return;
         }
 
         if (key.upArrow || input === 'k') {
-          const safeDay = Math.max(0, Math.min(dayIdx, 6));
-          if (safeDay > 0) {
-            setDayIdx(safeDay - 1);
-          } else if (curWeekIdx > 0) {
-            setWeekOffsetFromEnd(safeOffset + 1);
-            setDayIdx(6);
-          }
+          setHeatmapCursor((p) => {
+            const d = clampDay(p.day);
+            const o = clampOffset(p.weekOffset);
+            if (d > 0) return { weekOffset: o, day: d - 1 };
+            if (o < shownCount - 1) return { weekOffset: o + 1, day: 6 };
+            return p;
+          });
           setActionNote('');
           return;
         }
 
         if (key.downArrow || input === 'j') {
-          const safeDay = Math.max(0, Math.min(dayIdx, 6));
-          if (safeDay < 6) {
-            setDayIdx(safeDay + 1);
-          } else if (curWeekIdx < shownCount - 1) {
-            setWeekOffsetFromEnd(safeOffset - 1);
-            setDayIdx(0);
-          }
+          setHeatmapCursor((p) => {
+            const d = clampDay(p.day);
+            const o = clampOffset(p.weekOffset);
+            if (d < 6) return { weekOffset: o, day: d + 1 };
+            if (o > 0) return { weekOffset: o - 1, day: 0 };
+            return p;
+          });
           setActionNote('');
           return;
         }
@@ -439,6 +461,27 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       }
 
       if (repos.length === 0) {
+        const featuredCount = Math.min(3, profile.projects.length);
+        if (statsStatus === 'unavailable' && featuredCount > 0) {
+          if (key.upArrow || input === 'k') {
+            setSelectedRepoIdx((prev) => (prev > 0 ? prev - 1 : featuredCount - 1));
+            setActionNote('');
+            return;
+          }
+          if (key.downArrow || input === 'j') {
+            setSelectedRepoIdx((prev) => (prev < featuredCount - 1 ? prev + 1 : 0));
+            setActionNote('');
+            return;
+          }
+          if (key.return) {
+            const target = profile.projects[Math.min(selectedRepoIdx, featuredCount - 1)];
+            if (target) onJumpToProject(target.id);
+            return;
+          }
+        } else if (key.return && profile.projects[0]) {
+          onJumpToProject(profile.projects[0].id);
+          return;
+        }
         if (input === 'o') {
           setActionNote(`Opening ${profile.links.github}`);
           void safeOpenUrl(profile.links.github).then((ok) => {
@@ -506,9 +549,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const repoWidth = Math.max(22, viewportWidth - heatmapWidth - gapBottom);
 
   const shownWeeksCount = visibleWeeks.length;
-  const safeOffset = Math.min(weekOffsetFromEnd, Math.max(0, shownWeeksCount - 1));
+  const safeOffset = Math.min(heatmapCursor.weekOffset, Math.max(0, shownWeeksCount - 1));
   const cursorWeekIdx = Math.max(0, shownWeeksCount - 1 - safeOffset);
-  const safeDayIdx = Math.max(0, Math.min(dayIdx, 6));
+  const safeDayIdx = Math.max(0, Math.min(heatmapCursor.day, 6));
 
   let activeCursorText: string | undefined;
   if (shownWeeksCount > 0 && visibleWeeks[cursorWeekIdx]) {
@@ -519,13 +562,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     activeCursorText = `${dateLabel} · ${count} ${noun}`;
   }
 
+  const handleShimmerComplete = useCallback(() => {
+    setAnimPhase('settled');
+    onAnimComplete?.();
+  }, [onAnimComplete]);
+
   return (
     <Box flexDirection="column" flexGrow={1} justifyContent="space-between">
       <IdentityPanel
         profile={profile}
         theme={theme}
         visitor={visitor}
-        showBanner={layout.showBanner}
+        bannerTier={bannerTier}
         showVisitor={layout.showVisitor}
         compactMode={compactMode}
         mediumMode={mediumMode}
@@ -536,6 +584,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         visibleTitleChars={typedChars}
         specsExpanded={specsExpanded}
         actionNote={actionNote}
+        noGlow={noGlow}
+        shimmerEnabled={!animDisabled && !animAlreadyPlayed && isTabActive && animPhase === 'shimmer'}
+        onShimmerComplete={handleShimmerComplete}
+        sizeKey={`${cols}x${rows}`}
       />
 
       {!compactMode && (
@@ -547,22 +599,24 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   <>
                     <Text color={theme.primary} bold>{githubStats.calendar.totalContributions}</Text>
                     <Text color={theme.text} bold>{mediumMode ? ' CONTRIB' : ' CONTRIBUTIONS'}</Text>
-                    <Text color={theme.muted}>  •  </Text>
+                    <Text color={theme.muted}>{mediumMode ? ' • ' : '  •  '}</Text>
                   </>
                 ) : null}
                 <Text color={theme.secondary} bold>{githubStats.publicRepos}</Text>
                 <Text color={theme.text}>{mediumMode ? ' REPOS' : ' PUBLIC REPOS'}</Text>
-                <Text color={theme.muted}>  •  </Text>
+                <Text color={theme.muted}>{mediumMode ? ' • ' : '  •  '}</Text>
                 <Text color={theme.accent} bold>{githubStats.followers}</Text>
                 <Text color={theme.text}>{mediumMode ? ' FOL' : ' FOLLOWERS'}</Text>
-                <Text color={theme.muted}>  •  </Text>
+                <Text color={theme.muted}>{mediumMode ? ' • ' : '  •  '}</Text>
                 <Text color={theme.text} bold>{githubStats.following}</Text>
                 <Text color={theme.text}>{mediumMode ? ' FLWG' : ' FOLLOWING'}</Text>
               </Text>
             ) : (
               <Text color={theme.muted}>@{profile.githubUsername}</Text>
             )}
-            <Text color={theme.muted}>{syncBadge}</Text>
+            <Box flexShrink={0}>
+              <Text color={theme.muted}>{syncBadge}</Text>
+            </Box>
           </Box>
           <Text color={theme.muted}>{'─'.repeat(Math.max(10, viewportWidth))}</Text>
         </Box>
@@ -596,23 +650,51 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             actionNote={compactMode ? actionNote : ''}
           />
         </Box>
-      ) : (
-        <Box flexDirection="column">
-          <Text color={theme.secondary} bold>
-            GITHUB TELEMETRY (@{profile.githubUsername})
-          </Text>
-          <Text color={statsStatus === 'loading' ? theme.accent : theme.danger}>
-            {statsStatus === 'loading'
-              ? 'Loading GitHub stats snapshot...'
-              : `GitHub stats unavailable. Visit github.com/${profile.githubUsername}`}
-          </Text>
+      ) : statsStatus === 'loading' ? (
+        <Box flexDirection="row" gap={gapBottom}>
+          <Heatmap
+            isLoading
+            theme={theme}
+            maxWeeks={layout.heatmapWeeks}
+            spacedCells={layout.spacedHeatmap}
+            shownDayLabels={layout.heatmapDays}
+            showMonths={layout.showMonths}
+            boxWidth={heatmapWidth}
+            cursorWeekIdx={0}
+            cursorDayIdx={1}
+            isFocused={false}
+          />
+          <FeaturedWork
+            projects={profile.projects}
+            skills={profile.skills}
+            githubUsername={profile.githubUsername}
+            theme={theme}
+            boxWidth={repoWidth}
+            compactMode={compactMode}
+            mode="loading"
+            showHandleInHeader={compactMode}
+          />
         </Box>
+      ) : (
+        <FeaturedWork
+          projects={profile.projects}
+          skills={profile.skills}
+          githubUsername={profile.githubUsername}
+          theme={theme}
+          boxWidth={viewportWidth}
+          compactMode={compactMode}
+          mode="offline"
+          showHandleInHeader={compactMode}
+          selectedIdx={Math.min(selectedRepoIdx, Math.max(0, profile.projects.slice(0, 3).length - 1))}
+          isFocused={isFocused}
+        />
       )}
 
       <StatusLine
         stats={githubStats}
         statsStatus={statsStatus}
         statsSource={statsSource}
+        statsIsSnapshot={statsIsSnapshot}
         theme={theme}
         maxWidth={viewportWidth}
         compactMode={compactMode}

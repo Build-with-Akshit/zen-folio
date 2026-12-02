@@ -2,10 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const USERNAME = process.env.GITHUB_USERNAME || 'Build-with-Akshit';
-const EXCLUDE = (process.env.GITHUB_EXCLUDE_REPOS || '')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean);
+const FEATURED_REPOS = ['zen-folio', 'DropThing', 'ip-map-counter', 'Build-with-Akshit'];
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN?.trim() || '';
 const GH_PAT = process.env.GH_PAT?.trim() || '';
 const REST_TOKEN = GITHUB_TOKEN || GH_PAT;
@@ -29,7 +26,7 @@ const restHeaders = buildHeaders(REST_TOKEN);
 
 const [userRes, reposRes] = await Promise.all([
   fetch(`https://api.github.com/users/${encodedUser}`, { headers: restHeaders }),
-  fetch(`https://api.github.com/users/${encodedUser}/repos?sort=pushed&per_page=30`, {
+  fetch(`https://api.github.com/users/${encodedUser}/repos?sort=pushed&per_page=100`, {
     headers: restHeaders,
   }),
 ]);
@@ -47,10 +44,11 @@ if (!reposRes.ok) {
 const userJson = await userRes.json();
 const reposJson = await reposRes.json();
 
-const excludedSet = new Set(EXCLUDE.map((name) => String(name).toLowerCase()));
+const featuredSet = new Set(FEATURED_REPOS.map((name) => name.toLowerCase()));
 
 const repos = (Array.isArray(reposJson) ? reposJson : [])
-  .filter((r) => r && !r.fork && !r.archived && !r.private && !excludedSet.has(String(r.name ?? '').toLowerCase()))
+  .filter((r) => r && !r.fork && !r.archived && !r.private && featuredSet.has(String(r.name ?? '').toLowerCase()))
+  .sort((a, b) => (Date.parse(b.pushed_at ?? '') || 0) - (Date.parse(a.pushed_at ?? '') || 0))
   .slice(0, 4)
   .map((r) => {
     const pushedAt =

@@ -29,7 +29,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_PAT: ${{ secrets.GH_PAT }}
           GITHUB_USERNAME: Build-with-Akshit
-          GITHUB_EXCLUDE_REPOS: ${{ vars.GITHUB_EXCLUDE_REPOS }}
         run: node .github/scripts/sync-github-stats.mjs
 
       - name: Push snapshot to orphan stats branch

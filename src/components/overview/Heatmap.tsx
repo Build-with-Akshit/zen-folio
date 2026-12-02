@@ -87,6 +87,7 @@ function getHeatStyle(
 
 interface HeatmapProps {
   calendar?: GitHubCalendar;
+  isLoading?: boolean;
   theme: Theme;
   maxWeeks: number;
   spacedCells: boolean;
@@ -102,6 +103,7 @@ interface HeatmapProps {
 
 export const Heatmap: React.FC<HeatmapProps> = ({
   calendar,
+  isLoading = false,
   theme,
   maxWeeks,
   spacedCells,
@@ -123,14 +125,47 @@ export const Heatmap: React.FC<HeatmapProps> = ({
   const labelSet = useMemo(() => new Set<string>(shownDayLabels), [shownDayLabels]);
 
   if (!calendar || visibleWeeks.length === 0) {
+    if (!isLoading) {
+      return (
+        <Box width={boxWidth} flexShrink={0} flexDirection="column">
+          <Text color={theme.secondary} bold wrap="truncate-end">
+            ACTIVITY GRAPH
+          </Text>
+          <Text color={theme.muted} wrap="truncate-end">
+            Contribution data unavailable
+          </Text>
+        </Box>
+      );
+    }
+
+    const cellWidth = spacedCells ? 2 : 1;
+    const skeletonCols = Math.max(6, Math.min(maxWeeks, Math.floor((boxWidth - 4) / cellWidth)));
+    const dotRow = (spacedCells ? '· ' : '·').repeat(skeletonCols);
+
     return (
       <Box width={boxWidth} flexShrink={0} flexDirection="column">
         <Text color={theme.secondary} bold wrap="truncate-end">
-          ACTIVITY GRAPH
+          {fitText(boxWidth >= 34 ? 'CONTRIBUTIONS · syncing...' : 'CONTRIB · syncing...', boxWidth, false)}
         </Text>
-        <Text color={theme.muted} wrap="truncate-end">
-          Contribution data unavailable
-        </Text>
+        {showMonths && (
+          <Text color={theme.muted} wrap="truncate-end">
+            {' '.repeat(4)}
+          </Text>
+        )}
+        {[0, 1, 2, 3, 4, 5, 6].map((dayIdx) => {
+          const dayName = DAY_INDEX_LABELS[dayIdx];
+          const prefix = dayName && labelSet.has(dayName) ? `${dayName} ` : '    ';
+          return (
+            <Text key={`skel-${dayIdx}`} color={theme.muted} wrap="truncate-end">
+              {fitText(prefix + dotRow, boxWidth, false)}
+            </Text>
+          );
+        })}
+        {showMonths && (
+          <Text color={theme.muted} wrap="truncate-end">
+            {fitText('· 0 ░░░░ syncing live telemetry', boxWidth, false)}
+          </Text>
+        )}
       </Box>
     );
   }

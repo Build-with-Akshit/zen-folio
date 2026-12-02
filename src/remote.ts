@@ -1,14 +1,18 @@
 import open from 'open';
 import type {
   Achievement,
+  EndpointDiag,
   GitHubCalendar,
   GitHubCalendarWeek,
   GitHubRepoSummary,
   GitHubStatsSnapshot,
+  HostAttemptDiag,
+  HostDiagStatus,
   PortfolioLinks,
   ProfileData,
   Project,
   RemoteDataSource,
+  RemoteFetchDiagnostics,
   RemotePortfolioPayload,
   SkillGroup,
   SkillItem,
@@ -545,17 +549,88 @@ function classifyFetchSource(url: string): RemoteDataSource {
   }
 }
 
-async function fetchJsonWithLimit(
+const HEDGE_DELAY_MS = 450;
+const RAW_UPGRADE_GRACE_MS = 1500;
+
+export type DiagnosticEndpointKey = 'profile' | 'stats';
+
+const latestDiagnostics: RemoteFetchDiagnostics = {
+  profile: null,
+  stats: null,
+};
+
+function cloneEndpointDiag(diag: EndpointDiag): EndpointDiag {
+  return {
+    raw: { ...diag.raw },
+    mirror: { ...diag.mirror },
+    chosen: diag.chosen,
+    ...(diag.updatedAt ? { updatedAt: diag.updatedAt } : {}),
+    ...(diag.checkedAt ? { checkedAt: diag.checkedAt } : {}),
+  };
+}
+
+function recordDiag(key: DiagnosticEndpointKey, diag: EndpointDiag): void {
+  latestDiagnostics[key] = cloneEndpointDiag(diag);
+}
+
+export function getRemoteDiagnostics(): RemoteFetchDiagnostics {
+  return {
+    profile: latestDiagnostics.profile ? cloneEndpointDiag(latestDiagnostics.profile) : null,
+    stats: latestDiagnostics.stats ? cloneEndpointDiag(latestDiagnostics.stats) : null,
+  };
+}
+
+interface HostAttemptOutcome<T> {
+  result: (SequentialFetchResult<T> & { updatedAt?: string }) | null;
+  diag: HostAttemptDiag;
+  source: RemoteDataSource;
+}
+
+function isStrictlyNewer(candidateUpdatedAt?: string, currentUpdatedAt?: string): boolean {
+  if (!candidateUpdatedAt) return false;
+  const candidateMs = Date.parse(candidateUpdatedAt);
+  if (!Number.isFinite(candidateMs)) return false;
+  if (!currentUpdatedAt) return true;
+  const currentMs = Date.parse(currentUpdatedAt);
+  if (!Number.isFinite(currentMs)) return true;
+  return candidateMs > currentMs;
+}
+
+async function attemptHostFetch<T>(
   url: string,
   timeoutMs: number,
-  externalSignal?: AbortSignal
-): Promise<unknown | null> {
-  if (externalSignal?.aborted || !isAllowedFetchUrl(url)) return null;
+  validate: (raw: unknown) => T | null,
+  extractUpdatedAt: (data: T) => string | undefined,
+  externalSignal?: AbortSignal,
+  cancelReason?: { reason: HostDiagStatus | null }
+): Promise<HostAttemptOutcome<T>> {
+  const source = classifyFetchSource(url);
+  if (externalSignal?.aborted) {
+    return {
+      result: null,
+      diag: { status: cancelReason?.reason ?? 'aborted' },
+      source,
+    };
+  }
+  if (!isAllowedFetchUrl(url) || timeoutMs <= 0) {
+    return {
+      result: null,
+      diag: { status: timeoutMs <= 0 ? 'timeout' : 'error' },
+      source,
+    };
+  }
 
+  const startedAt = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, Math.max(1, timeoutMs));
   const onAbort = () => controller.abort();
   externalSignal?.addEventListener('abort', onAbort, { once: true });
+
+  const elapsed = () => Math.max(0, Date.now() - startedAt);
 
   try {
     const response = await fetch(url, {
@@ -567,14 +642,75 @@ async function fetchJsonWithLimit(
       signal: controller.signal,
     });
 
-    if (!response.ok) return null;
-    if (response.url && !isAllowedFetchUrl(response.url)) return null;
-    const text = await readResponseWithLimit(response, MAX_REMOTE_BYTES);
-    if (text === null) return null;
+    if (!response.ok) {
+      return {
+        result: null,
+        diag: { status: 'http-error', httpStatus: response.status, ms: elapsed() },
+        source,
+      };
+    }
 
-    return JSON.parse(text) as unknown;
+    if (response.url && !isAllowedFetchUrl(response.url)) {
+      return {
+        result: null,
+        diag: { status: 'error', ms: elapsed() },
+        source,
+      };
+    }
+
+    const text = await readResponseWithLimit(response, MAX_REMOTE_BYTES);
+    if (text === null) {
+      return {
+        result: null,
+        diag: { status: 'invalid', ms: elapsed() },
+        source,
+      };
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = JSON.parse(text) as unknown;
+    } catch {
+      return {
+        result: null,
+        diag: { status: 'invalid', ms: elapsed() },
+        source,
+      };
+    }
+
+    const parsed = validate(rawJson);
+    if (parsed === null) {
+      return {
+        result: null,
+        diag: { status: 'invalid', ms: elapsed() },
+        source,
+      };
+    }
+
+    const ms = elapsed();
+    const updatedAt = extractUpdatedAt(parsed);
+    return {
+      result: {
+        data: parsed,
+        source,
+        ...(updatedAt ? { updatedAt } : {}),
+      },
+      diag: { status: 'ok', ms },
+      source,
+    };
   } catch {
-    return null;
+    const ms = elapsed();
+    let status: HostDiagStatus = 'error';
+    if (timedOut) {
+      status = 'timeout';
+    } else if (externalSignal?.aborted) {
+      status = cancelReason?.reason ?? 'aborted';
+    }
+    return {
+      result: null,
+      diag: { status, ms },
+      source,
+    };
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onAbort);
@@ -586,81 +722,308 @@ export interface SequentialFetchResult<T> {
   source: RemoteDataSource;
 }
 
-async function fetchSequentialValid<T>(
+export type RemoteUpgradeCallback<T> = (upgrade: SequentialFetchResult<T>) => void;
+
+function stripInternalResult<T>(
+  res: SequentialFetchResult<T> & { updatedAt?: string }
+): SequentialFetchResult<T> {
+  return { data: res.data, source: res.source };
+}
+
+async function fetchHedgedValid<T>(
   urls: string[],
-  firstAttemptTimeoutMs: number,
   totalTimeoutMs: number,
   validate: (raw: unknown) => T | null,
-  externalSignal?: AbortSignal
+  extractUpdatedAt: (data: T) => string | undefined,
+  diagKey: DiagnosticEndpointKey,
+  externalSignal?: AbortSignal,
+  onUpgrade?: RemoteUpgradeCallback<T>
 ): Promise<SequentialFetchResult<T> | null> {
   if (externalSignal?.aborted || urls.length === 0) return null;
 
-  const deadline = Date.now() + totalTimeoutMs;
+  const diag: EndpointDiag = {
+    raw: { status: 'skipped' },
+    mirror: { status: 'skipped' },
+    chosen: 'none',
+    checkedAt: new Date().toISOString(),
+  };
 
-  for (let i = 0; i < urls.length; i++) {
-    if (externalSignal?.aborted) return null;
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) break;
+  if (urls.length === 1) {
+    const onlyUrl = urls[0]!;
+    const onlySource = classifyFetchSource(onlyUrl);
+    diag[onlySource] = { status: 'pending' };
+    recordDiag(diagKey, diag);
 
-    const targetUrl = urls[i]!;
-    const attemptTimeout = i === 0 ? Math.min(firstAttemptTimeoutMs, remaining) : remaining;
-    const raw = await fetchJsonWithLimit(targetUrl, attemptTimeout, externalSignal);
-    if (raw === null) continue;
-
-    const parsed = validate(raw);
-    if (parsed !== null) {
-      return {
-        data: parsed,
-        source: classifyFetchSource(targetUrl),
-      };
+    const outcome = await attemptHostFetch(
+      onlyUrl,
+      totalTimeoutMs,
+      validate,
+      extractUpdatedAt,
+      externalSignal
+    );
+    diag[outcome.source] = outcome.diag;
+    if (outcome.result) {
+      diag.chosen = outcome.result.source;
+      if (outcome.result.updatedAt) diag.updatedAt = outcome.result.updatedAt;
+      recordDiag(diagKey, diag);
+      return stripInternalResult(outcome.result);
     }
+    recordDiag(diagKey, diag);
+    return null;
   }
 
-  return null;
+  const primaryUrl = urls[0]!;
+  const mirrorUrl = urls[1]!;
+  const primarySource = classifyFetchSource(primaryUrl);
+  const mirrorSource = classifyFetchSource(mirrorUrl);
+
+  diag[primarySource] = { status: 'pending' };
+  diag[mirrorSource] = { status: 'pending' };
+  recordDiag(diagKey, diag);
+
+  const deadline = Date.now() + totalTimeoutMs;
+  const hedgeDelayMs = Math.min(
+    HEDGE_DELAY_MS,
+    Math.max(25, Math.floor(totalTimeoutMs * 0.35))
+  );
+
+  return new Promise<SequentialFetchResult<T> | null>((resolve) => {
+    let settled = false;
+    let mirrorStarted = false;
+    let primarySettled = false;
+    let mirrorSettled = false;
+    let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const primaryController = new AbortController();
+    const mirrorController = new AbortController();
+    const primaryCancelReason: { reason: HostDiagStatus | null } = { reason: null };
+    const mirrorCancelReason: { reason: HostDiagStatus | null } = { reason: null };
+
+    const cleanupTimers = () => {
+      if (hedgeTimer) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = null;
+      }
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+    };
+
+    const onExternalAbort = () => {
+      cleanupTimers();
+      primaryCancelReason.reason = 'aborted';
+      mirrorCancelReason.reason = 'aborted';
+      primaryController.abort();
+      mirrorController.abort();
+      finish(null);
+    };
+
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    const finish = (value: SequentialFetchResult<T> | null) => {
+      if (settled) return;
+      settled = true;
+      if (hedgeTimer) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = null;
+      }
+      if (primarySettled && mirrorSettled) {
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+      }
+      resolve(value);
+    };
+
+    const finishGraceCleanup = () => {
+      if (primarySettled && (!mirrorStarted || mirrorSettled)) {
+        cleanupTimers();
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+      }
+    };
+
+    let deliveredMirror: (SequentialFetchResult<T> & { updatedAt?: string }) | null = null;
+
+    const startMirror = () => {
+      if (mirrorStarted || settled || externalSignal?.aborted) return;
+      mirrorStarted = true;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        mirrorSettled = true;
+        diag[mirrorSource] = { status: 'timeout' };
+        recordDiag(diagKey, diag);
+        if (primarySettled) {
+          finishGraceCleanup();
+          finish(null);
+        }
+        return;
+      }
+
+      void attemptHostFetch(
+        mirrorUrl,
+        remaining,
+        validate,
+        extractUpdatedAt,
+        mirrorController.signal,
+        mirrorCancelReason
+      ).then((outcome) => {
+        mirrorSettled = true;
+        diag[mirrorSource] = outcome.diag;
+        recordDiag(diagKey, diag);
+
+        if (settled) {
+          finishGraceCleanup();
+          return;
+        }
+
+        if (outcome.result) {
+          deliveredMirror = outcome.result;
+          diag.chosen = outcome.result.source;
+          if (outcome.result.updatedAt) diag.updatedAt = outcome.result.updatedAt;
+          recordDiag(diagKey, diag);
+
+          if (!primarySettled) {
+            const graceMs = onUpgrade
+              ? Math.min(RAW_UPGRADE_GRACE_MS, Math.max(0, deadline - Date.now()))
+              : 0;
+            if (graceMs > 20) {
+              graceTimer = setTimeout(() => {
+                primaryCancelReason.reason = 'timeout';
+                primaryController.abort();
+              }, graceMs);
+            } else {
+              primaryCancelReason.reason = onUpgrade ? 'timeout' : 'aborted';
+              primaryController.abort();
+            }
+          } else {
+            finishGraceCleanup();
+          }
+
+          finish(stripInternalResult(outcome.result));
+          return;
+        }
+
+        if (primarySettled) {
+          finishGraceCleanup();
+          finish(null);
+        }
+      });
+    };
+
+    hedgeTimer = setTimeout(startMirror, hedgeDelayMs);
+
+    void attemptHostFetch(
+      primaryUrl,
+      totalTimeoutMs,
+      validate,
+      extractUpdatedAt,
+      primaryController.signal,
+      primaryCancelReason
+    ).then((outcome) => {
+      primarySettled = true;
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+      diag[primarySource] = outcome.diag;
+      recordDiag(diagKey, diag);
+
+      if (settled) {
+        if (
+          deliveredMirror &&
+          onUpgrade &&
+          !externalSignal?.aborted &&
+          outcome.result &&
+          isStrictlyNewer(outcome.result.updatedAt, deliveredMirror.updatedAt)
+        ) {
+          diag.chosen = outcome.result.source;
+          if (outcome.result.updatedAt) diag.updatedAt = outcome.result.updatedAt;
+          recordDiag(diagKey, diag);
+          onUpgrade(stripInternalResult(outcome.result));
+        }
+        finishGraceCleanup();
+        return;
+      }
+
+      if (outcome.result) {
+        if (hedgeTimer) {
+          clearTimeout(hedgeTimer);
+          hedgeTimer = null;
+        }
+        if (!mirrorStarted) {
+          mirrorSettled = true;
+          diag[mirrorSource] = { status: 'skipped' };
+        } else if (!mirrorSettled) {
+          mirrorCancelReason.reason = 'aborted';
+          mirrorController.abort();
+        }
+        diag.chosen = outcome.result.source;
+        if (outcome.result.updatedAt) diag.updatedAt = outcome.result.updatedAt;
+        recordDiag(diagKey, diag);
+        finishGraceCleanup();
+        finish(stripInternalResult(outcome.result));
+        return;
+      }
+
+      if (!mirrorStarted) {
+        if (hedgeTimer) {
+          clearTimeout(hedgeTimer);
+          hedgeTimer = null;
+        }
+        startMirror();
+        return;
+      }
+
+      if (mirrorSettled) {
+        finishGraceCleanup();
+        finish(null);
+      }
+    });
+  });
 }
 
 export async function fetchRemoteProfile(
   base: ProfileData,
   urlOrList?: string | string[],
-  totalTimeoutMs = 2000,
-  externalSignal?: AbortSignal
+  totalTimeoutMs = 6000,
+  externalSignal?: AbortSignal,
+  onUpgrade?: RemoteUpgradeCallback<ProfileData>
 ): Promise<SequentialFetchResult<ProfileData> | null> {
   const urls = Array.isArray(urlOrList)
     ? urlOrList
     : urlOrList
       ? [urlOrList]
       : [REMOTE_PORTFOLIO_URL, REMOTE_PORTFOLIO_CDN_URL];
-  // Give raw ~1.3s inside the 2s boot budget (or 65% of smaller budgets) before jsDelivr fallback.
-  const firstTimeout =
-    urls.length > 1 ? Math.min(1300, Math.floor(totalTimeoutMs * 0.65)) : totalTimeoutMs;
-  return fetchSequentialValid(
+  return fetchHedgedValid(
     urls,
-    firstTimeout,
     totalTimeoutMs,
     (raw) => mergeRemotePayload(base, raw),
-    externalSignal
+    (data) => data.updatedAt,
+    'profile',
+    externalSignal,
+    onUpgrade
   );
 }
 
 export async function fetchRemoteGitHubStats(
   expectedUsername: string,
   urlOrList?: string | string[],
-  totalTimeoutMs = 8000,
-  externalSignal?: AbortSignal
+  totalTimeoutMs = 7500,
+  externalSignal?: AbortSignal,
+  onUpgrade?: RemoteUpgradeCallback<GitHubStatsSnapshot>
 ): Promise<SequentialFetchResult<GitHubStatsSnapshot> | null> {
   const urls = Array.isArray(urlOrList)
     ? urlOrList
     : urlOrList
       ? [urlOrList]
       : [REMOTE_GITHUB_STATS_URL, REMOTE_GITHUB_STATS_CDN_URL];
-  // Try raw for ~2s first; leave generous budget for jsDelivr mirror on throttled ISPs.
-  const firstTimeout =
-    urls.length > 1 ? Math.min(2000, Math.floor(totalTimeoutMs * 0.4)) : totalTimeoutMs;
-  return fetchSequentialValid(
+  return fetchHedgedValid(
     urls,
-    firstTimeout,
     totalTimeoutMs,
     (raw) => parseGitHubStatsSnapshot(raw, expectedUsername),
-    externalSignal
+    (data) => data.updatedAt,
+    'stats',
+    externalSignal,
+    onUpgrade
   );
 }

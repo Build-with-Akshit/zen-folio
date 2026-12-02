@@ -16,6 +16,7 @@ npx @zen-folio/akshit
 | `--no-boot` | Skip startup boot sequence |
 | `--no-anim` | Disable Overview animations and live uptime ticker |
 | `--no-mouse` | Disable SGR mouse reporting (use if wheel events appear as literal characters in your terminal) |
+| `--no-glow` | Disable the Home banner glow halo background (keeps gradient + rim cleanly) |
 | `-v, --version` | Print package version |
 | `-h, --help` | Show CLI usage |
 
@@ -43,7 +44,7 @@ npx @zen-folio/akshit
 
 ### Mini-Shell Commands
 
-- `help`, `whoami`, `links`, `skills`, `projects`, `achievements`, `neofetch`
+- `help`, `whoami`, `links`, `skills`, `projects`, `achievements`, `neofetch`, `diag`
 - `open <github|linkedin|leetcode|email|dropthing|ip-map|profile-apis>`
 - `theme [cyber-zen|matrix|breach]`
 - `sudo hire akshit`
@@ -51,13 +52,13 @@ npx @zen-folio/akshit
 
 ## Live Data Updates (`portfolio.json`)
 
-On launch, the CLI fetches [`portfolio.json`](https://raw.githubusercontent.com/Build-with-Akshit/zen-folio/master/portfolio.json) from the `master` branch of `Build-with-Akshit/zen-folio` in the background during boot (`2s` total timeout):
+On launch, the CLI completes its fixed `~1.2s` boot without blocking on the network and fetches [`portfolio.json`](https://raw.githubusercontent.com/Build-with-Akshit/zen-folio/master/portfolio.json) from the `master` branch of `Build-with-Akshit/zen-folio` in the background (`6s` budget):
 
-- **Sequential CDN fallback:** tries `raw.githubusercontent.com` first (`~1.3s`), then falls back to `cdn.jsdelivr.net` (`mirror`) only if `raw` fails or times out (so networks where `raw` works always get the freshest commit).
+- **Hedged CDN fallback:** tries `raw.githubusercontent.com` first and starts `cdn.jsdelivr.net` (`mirror`) in parallel if `raw` has not answered within `450ms` (or immediately on an early `raw` error). If `mirror` finishes first, it renders right away while giving `raw` up to `1.5s` grace to quietly swap in a strictly newer `updatedAt` payload.
 - **Timestamps & caching note:** `portfolio.json` supports an optional ISO `updatedAt` field shown in the boot log and `[1] Home` status badge (`[data: raw • YYYY-MM-DD]` or `[data: mirror • YYYY-MM-DD]`). When `cdn.jsdelivr.net` is used, branch files can remain cached at the CDN edge for up to ~12 hours (`s-maxage=43200`).
-- **Offline fallback:** bundled data in `src/data/profile.ts` (`[data: bundled]`) is used automatically when both hosts fail, time out, or fail schema validation.
+- **Offline fallback:** bundled data in `src/data/profile.ts` (`[data: bundled]`) is used immediately on boot and retained automatically when both hosts fail or fail schema validation.
 - **Guards applied to remote JSON:** strict fetch host allowlist (`raw.githubusercontent.com`, `cdn.jsdelivr.net`), `redirect: 'error'` + final URL host check, `schemaVersion === 1` validation, `64 KB` response byte limit, ANSI escape and control-character stripping, `https://` URL enforcement (`mailto:` restricted to email), and `[SHIPPED]` skill tag validation.
-- `package.json` uses `"files": ["dist"]`, so `portfolio.json`, `github-stats.json`, `.github/`, and `src/` stay out of the published npm package.
+- `package.json` uses `"files": ["dist"]`, so `portfolio.json`, `github-stats.json`, `.snapshot.json`, `scripts/`, `.github/`, and `src/` stay out of the published npm package.
 
 ## Overview & GitHub Telemetry (`github-stats.json`)
 
@@ -65,8 +66,8 @@ On launch, the CLI fetches [`portfolio.json`](https://raw.githubusercontent.com/
 
 - [`.github/workflows/sync-github-stats.yml`](https://github.com/Build-with-Akshit/zen-folio/blob/master/.github/workflows/sync-github-stats.yml) runs on GitHub Actions every 6 hours (with `concurrency` protection and manual `workflow_dispatch`), force-pushing a single-commit snapshot (`github-stats.json`) onto the orphan `stats` branch.
 - **Schema v2 & v1 compatibility:** when configured with `GH_PAT` (`read:user`), the Action queries GraphQL `contributionCalendar` + `createdAt` alongside REST repo `pushed_at` timestamps and emits `schemaVersion: 2`. If GraphQL is unavailable or unconfigured, it degrades cleanly to `schemaVersion: 1` (identity + repo list without heatmap or uptime).
-- **Sequential fetch & validation:** on startup, the client runs `fetchRemoteGitHubStats()` (`raw.githubusercontent.com` first `~1.5s`, fallback to `cdn.jsdelivr.net` mirror within `8s` total), enforces the `64 KB` cap, validates `SUPPORTED_SCHEMAS` (`1` and `2`), calendar bounds (`<= 53` weeks, `7` integers `0..1000` per week, `totalContributions <= 100,000`), past `createdAt`, valid `pushedAt`, and `^[A-Za-z0-9._-]{1,100}$` repo names, caching for 5 minutes in memory.
-- **Honest empty states:** `language: null` renders blank, `stars === 0` is omitted, and offline snapshots fail cleanly with zero fabricated numbers.
+- **Hedged fetch, background sync & build-time snapshot:** on startup, `[1] Home` renders its full two-column frame immediately (syncing contribution dot-grid + `FEATURED WORK`) while running `fetchRemoteGitHubStats()` (`raw.githubusercontent.com` hedged at `450ms` with `cdn.jsdelivr.net` within `7.5s`, plus one automatic retry after `3s` and manual `[r]` retry). Releases also embed a validated `schemaVersion: 2` snapshot during `prepublishOnly`: when live fetch is offline, the bundled snapshot renders with `offline · snapshot <date> · [r] retry` (or `FEATURED WORK` + `GitHub stats offline · [r] retry` when no snapshot is present), with zero fabricated numbers.
+- **Diagnostics (`diag`):** run `diag` inside `[5] Shell` to inspect `raw` vs `mirror` status, latency (`ms`), chosen source, and `updatedAt` (strictly without OS paths, hostnames, env vars, or personal data).
 
 ## Network & Privacy
 
@@ -121,7 +122,7 @@ npm pack --dry-run
 ## Publishing Checklist
 
 1. Enable 2FA on the npm account with publish access to `@zen-folio`.
-2. Verify `npm run typecheck`, `npm run build`, and `npm pack --dry-run` (tarball should contain only `LICENSE`, `README.md`, `dist/cli.js`, and `package.json`).
+2. Verify `npm run fetch:snapshot`, `npm run verify:release`, and `npm pack --dry-run` (tarball should contain only `LICENSE`, `README.md`, `dist/cli.js`, and `package.json`; `prepublishOnly` runs the snapshot fetch and release gate automatically).
 3. Log in and publish publicly:
 
 ```bash

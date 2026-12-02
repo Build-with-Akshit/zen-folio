@@ -20,7 +20,9 @@
     "dev": "tsup --watch",
     "start": "node dist/cli.js",
     "typecheck": "tsc --noEmit",
-    "prepublishOnly": "npm run typecheck && npm run build"
+    "fetch:snapshot": "node scripts/fetch-snapshot.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
+    "prepublishOnly": "npm run fetch:snapshot && npm run verify:release"
   },
   "keywords": [
     "portfolio",

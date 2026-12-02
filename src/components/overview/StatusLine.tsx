@@ -8,6 +8,7 @@ interface StatusLineProps {
   stats: GitHubStatsSnapshot | null;
   statsStatus: 'loading' | 'ready' | 'unavailable';
   statsSource?: RemoteDataSource;
+  statsIsSnapshot?: boolean;
   theme: Theme;
   maxWidth: number;
   compactMode: boolean;
@@ -18,6 +19,7 @@ export const StatusLine: React.FC<StatusLineProps> = ({
   stats,
   statsStatus,
   statsSource,
+  statsIsSnapshot = false,
   theme,
   maxWidth,
   compactMode,
@@ -27,11 +29,11 @@ export const StatusLine: React.FC<StatusLineProps> = ({
     const hintMsg =
       statsStatus === 'loading'
         ? compactMode
-          ? '[g/l/c/m] Links'
-          : '[g/l/c/m] Open Links  •  [r] Refresh'
+          ? 'Syncing GitHub · [g/l/c/m]'
+          : 'Syncing GitHub stats · [g/l/c/m] Links  •  [r] Refresh'
         : compactMode
           ? '[r] Retry  •  [o] GitHub'
-          : '[r] Retry snapshot  •  [o] Open GitHub';
+          : '[o] Open GitHub  •  [3] Projects  •  [r] Retry';
     return (
       <Box flexShrink={0}>
         <Text color={theme.muted} wrap="truncate-end">
@@ -41,16 +43,29 @@ export const StatusLine: React.FC<StatusLineProps> = ({
     );
   }
 
+  const snapshotDate = new Date(stats.updatedAt).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
   const age = formatRelativeTime(stats.updatedAt, Date.now(), compactMode);
-  const sourceTag = statsSource ? `source: ${statsSource}` : 'snapshot';
+  const sourceTag = statsIsSnapshot
+    ? `offline · snapshot ${snapshotDate} · [r] retry`
+    : statsSource
+      ? `source: ${statsSource} · updated ${age}`
+      : `snapshot · updated ${age}`;
 
   const statsSummary = compactMode
-    ? `repos ${stats.publicRepos} · fol ${stats.followers} · ${statsSource ?? 'cache'} · ${age}`
-    : `${sourceTag} · updated ${age}`;
+    ? statsIsSnapshot
+      ? `offline · snapshot ${snapshotDate} · [r] retry`
+      : `repos ${stats.publicRepos} · fol ${stats.followers} · ${statsSource ?? 'cache'} · ${age}`
+    : sourceTag;
 
   const text = cursorInfo
     ? compactMode
-      ? `${cursorInfo} │ ${statsSource ?? 'cache'} · ${age}`
+      ? statsIsSnapshot
+        ? `${cursorInfo} │ snapshot ${snapshotDate}`
+        : `${cursorInfo} │ ${statsSource ?? 'cache'} · ${age}`
       : `${cursorInfo} │ ${statsSummary}`
     : statsSummary;
 

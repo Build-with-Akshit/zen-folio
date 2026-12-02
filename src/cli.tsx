@@ -18,6 +18,39 @@ const RESTORE_ALT_SCROLL = '\x1b[?1007h\x1b[?1007r';
 const HIDE_CURSOR = '\x1b[?25l';
 const SHOW_CURSOR = '\x1b[?25h';
 const CLEAR_HOME = '\x1b[2J\x1b[H';
+const SYNC_BEGIN = '\x1b[?2026h';
+const SYNC_END = '\x1b[?2026l';
+
+/**
+ * Wrap Ink multi-line / erase frames in DEC Mode 2026 synchronized output so
+ * ConPTY / Windows Terminal swaps full frames atomically without erase flicker.
+ */
+function createSyncStdout(target: NodeJS.WriteStream): NodeJS.WriteStream {
+  return new Proxy(target, {
+    get(obj, prop) {
+      if (prop === 'write') {
+        return (
+          chunk: string | Uint8Array,
+          encodingOrCb?: BufferEncoding | ((err?: Error | null) => void),
+          cb?: (err?: Error | null) => void
+        ) => {
+          const isFrame =
+            typeof chunk === 'string' &&
+            (chunk.includes('\n') || chunk.includes('\x1b[2K'));
+          const payload = isFrame ? `${SYNC_BEGIN}${chunk}${SYNC_END}` : chunk;
+          if (typeof encodingOrCb === 'function') {
+            return obj.write(payload, encodingOrCb);
+          }
+          return encodingOrCb !== undefined
+            ? obj.write(payload, encodingOrCb, cb)
+            : obj.write(payload);
+        };
+      }
+      const value = Reflect.get(obj, prop, obj);
+      return typeof value === 'function' ? value.bind(obj) : value;
+    },
+  });
+}
 
 type ParseResult =
   | { action: 'run'; options: CliOptions }
@@ -31,6 +64,7 @@ function parseArgs(argv: string[]): ParseResult {
     skipBoot: false,
     noAnim: false,
     noMouse: false,
+    noGlow: false,
   };
 
   for (const arg of argv) {
@@ -59,6 +93,9 @@ function parseArgs(argv: string[]): ParseResult {
       case '--no-mouse':
         options.noMouse = true;
         break;
+      case '--no-glow':
+        options.noGlow = true;
+        break;
       default:
         return { action: 'error', message: `Unknown option: ${arg}` };
     }
@@ -81,6 +118,7 @@ function printHelp(): void {
       '  --no-boot     Skip startup boot sequence',
       '  --no-anim     Disable Overview animations and live uptime ticker',
       '  --no-mouse    Disable mouse wheel reporting in Shell tab',
+      '  --no-glow     Disable Home banner glow halo background',
       '  -v, --version Print package version',
       '  -h, --help    Show this help message',
       '',
@@ -107,7 +145,7 @@ function restoreTerminal(): void {
     }
   }
 
-  process.stdout.write(RESTORE_ALT_SCROLL + SHOW_CURSOR + EXIT_ALT_SCREEN);
+  process.stdout.write(SYNC_END + RESTORE_ALT_SCROLL + SHOW_CURSOR + EXIT_ALT_SCREEN);
 }
 
 function handleExitSignal(): void {
@@ -175,6 +213,8 @@ async function main(): Promise<void> {
     !parsed.options.noMouse
   );
 
+  const syncStdout = createSyncStdout(process.stdout);
+
   try {
     appInstance = render(
       <App
@@ -182,9 +222,10 @@ async function main(): Promise<void> {
         skipBoot={parsed.options.skipBoot}
         noAnim={parsed.options.noAnim}
         noMouse={parsed.options.noMouse}
+        noGlow={parsed.options.noGlow}
         mouseController={mouseController}
       />,
-      { exitOnCtrlC: true, stdin: mouseController.stdin }
+      { exitOnCtrlC: true, stdin: mouseController.stdin, stdout: syncStdout }
     );
     await appInstance.waitUntilExit();
   } finally {
