@@ -71,6 +71,21 @@ function getHeatStyle(
   lvl: 0 | 1 | 2 | 3 | 4,
   theme: Theme
 ): { color: string; bold: boolean } {
+  if (theme.id === 'breach') {
+    switch (lvl) {
+      case 0:
+        return { color: theme.muted, bold: false };
+      case 1:
+        return { color: '#991B1B', bold: false };
+      case 2:
+        return { color: '#DC2626', bold: false };
+      case 3:
+        return { color: '#FF3B4E', bold: true };
+      case 4:
+        return { color: '#F59E0B', bold: true };
+    }
+  }
+
   switch (lvl) {
     case 0:
       return { color: theme.muted, bold: false };
@@ -251,10 +266,10 @@ export const Heatmap: React.FC<HeatmapProps> = ({
         <Box justifyContent="space-between" width={Math.min(boxWidth, 4 + visibleWeeks.length * cellWidth)}>
           <Text wrap="truncate-end">
             <Text color={theme.muted}>· 0 </Text>
-            <Text color={theme.success}>░</Text>
-            <Text color={theme.secondary}>▒</Text>
-            <Text color={theme.secondary} bold>▓</Text>
-            <Text color={theme.primary} bold>█</Text>
+            <Text color={getHeatStyle(1, theme).color} bold={getHeatStyle(1, theme).bold}>░</Text>
+            <Text color={getHeatStyle(2, theme).color} bold={getHeatStyle(2, theme).bold}>▒</Text>
+            <Text color={getHeatStyle(3, theme).color} bold={getHeatStyle(3, theme).bold}>▓</Text>
+            <Text color={getHeatStyle(4, theme).color} bold={getHeatStyle(4, theme).bold}>█</Text>
             {boxWidth >= 34 && <Text color={theme.muted}> max</Text>}
           </Text>
           <Text color={isFocused ? theme.accent : theme.muted} bold={isFocused}>

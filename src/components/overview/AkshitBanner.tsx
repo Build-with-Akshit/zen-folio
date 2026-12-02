@@ -2,6 +2,9 @@ import process from 'node:process';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import {
+  type BannerFrameState,
+  buildBannerIntroFrames,
+  buildBannerPulseFrames,
   buildBannerRows,
   FULL_BANNER_HEIGHT,
   FULL_BANNER_WIDTH,
@@ -14,99 +17,138 @@ interface AkshitBannerProps {
   theme: Theme;
   tier: 'standard' | 'full';
   noGlow?: boolean;
-  shimmerEnabled?: boolean;
-  onShimmerComplete?: () => void;
+  noAnim?: boolean;
+  isTabActive?: boolean;
+  introEnabled?: boolean;
+  onIntroComplete?: () => void;
+  activityGlowFactor?: number;
+  telemetryPulseKey?: number;
   sizeKey?: string;
 }
+
+const FRAME_INTERVAL_MS = 46;
 
 const AkshitBannerInner: React.FC<AkshitBannerProps> = ({
   theme,
   tier,
   noGlow = false,
-  shimmerEnabled = false,
-  onShimmerComplete,
+  noAnim = false,
+  isTabActive = true,
+  introEnabled = false,
+  onIntroComplete,
+  activityGlowFactor = 1,
+  telemetryPulseKey = 0,
   sizeKey = '',
 }) => {
   const { stdout } = useStdout();
   const noColor = Boolean(process.env.NO_COLOR);
   const truecolor = supportsTruecolor(stdout);
+  const animEligible = !noAnim && truecolor && !noColor && isTabActive;
 
   const initialSizeRef = useRef(sizeKey);
-  const hasPlayedRef = useRef(false);
-  const [shimmerCenter, setShimmerCenter] = useState<number | undefined>(undefined);
+  const introPlayedRef = useRef(!introEnabled);
+  const prevThemeRef = useRef(theme.id);
+  const prevPulseKeyRef = useRef(telemetryPulseKey);
+  const playingIntroRef = useRef(false);
 
-  const sweepEnd = (tier === 'full' ? FULL_BANNER_WIDTH : STANDARD_BANNER_WIDTH) + 6;
-  const shimmerEligible = shimmerEnabled && truecolor && !noColor && !hasPlayedRef.current;
+  const [activeFrames, setActiveFrames] = useState<BannerFrameState[] | null>(null);
+  const [frameIdx, setFrameIdx] = useState(0);
 
-  const finishShimmer = useCallback(
-    (notify: boolean) => {
-      hasPlayedRef.current = true;
-      setShimmerCenter(undefined);
-      if (notify) {
-        onShimmerComplete?.();
+  const finishPlayback = useCallback(
+    (notifyIntro: boolean) => {
+      playingIntroRef.current = false;
+      setActiveFrames(null);
+      setFrameIdx(0);
+      if (notifyIntro && !introPlayedRef.current) {
+        introPlayedRef.current = true;
+        onIntroComplete?.();
       }
     },
-    [onShimmerComplete]
+    [onIntroComplete]
   );
 
-  // Trigger shimmer only when sequenced phase turns active, or settle immediately if ineligible.
+  // Initial neon power-on intro sequence.
   useEffect(() => {
-    if (!shimmerEnabled || hasPlayedRef.current) return;
-    if (!truecolor || noColor) {
-      finishShimmer(true);
+    if (!introEnabled || introPlayedRef.current) return;
+    if (!animEligible) {
+      finishPlayback(true);
       return;
     }
-    setShimmerCenter(-6);
-  }, [shimmerEnabled, truecolor, noColor, finishShimmer]);
+    playingIntroRef.current = true;
+    setActiveFrames(buildBannerIntroFrames(tier));
+    setFrameIdx(0);
+  }, [introEnabled, animEligible, tier, finishPlayback]);
 
+  // Replay compact ignition sweep + dual trace pulse when switching themes live via [t].
   useEffect(() => {
-    if (!shimmerEligible || shimmerCenter === undefined) return;
-    // 45ms stays cleanly above Ink's 32ms render throttle so frames never pile up or blink.
+    if (prevThemeRef.current === theme.id) return;
+    prevThemeRef.current = theme.id;
+    if (!animEligible || !introPlayedRef.current) return;
+    playingIntroRef.current = false;
+    setActiveFrames(buildBannerPulseFrames(tier, true));
+    setFrameIdx(0);
+  }, [theme.id, animEligible, tier]);
+
+  // Zip twin energy packets along circuit traces when live telemetry lands or refreshes.
+  useEffect(() => {
+    if (telemetryPulseKey === prevPulseKeyRef.current) return;
+    prevPulseKeyRef.current = telemetryPulseKey;
+    if (!animEligible || !introPlayedRef.current || activeFrames !== null) return;
+    playingIntroRef.current = false;
+    setActiveFrames(buildBannerPulseFrames(tier, false));
+    setFrameIdx(0);
+  }, [telemetryPulseKey, animEligible, tier, activeFrames]);
+
+  // Step frames at 46ms (cleanly above Ink's 32ms throttle so ConPTY never flickers).
+  useEffect(() => {
+    if (!activeFrames) return;
+    const total = activeFrames.length;
     const timer = setInterval(() => {
-      setShimmerCenter((prev) => {
-        if (prev === undefined || prev >= sweepEnd) {
+      setFrameIdx((prev) => {
+        if (prev + 1 >= total) {
           clearInterval(timer);
-          return undefined;
+          return total;
         }
-        return prev + 3;
+        return prev + 1;
       });
-    }, 45);
+    }, FRAME_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [shimmerEligible, shimmerCenter !== undefined, sweepEnd]);
+  }, [activeFrames]);
 
-  // Notify parent once shimmer sweep naturally ends.
-  const prevCenterRef = useRef<number | undefined>(undefined);
+  // Settle cleanly once final animation frame completes.
   useEffect(() => {
-    if (prevCenterRef.current !== undefined && shimmerCenter === undefined && !hasPlayedRef.current) {
-      hasPlayedRef.current = true;
-      onShimmerComplete?.();
-    }
-    prevCenterRef.current = shimmerCenter;
-  }, [shimmerCenter, onShimmerComplete]);
+    if (!activeFrames || frameIdx < activeFrames.length) return;
+    finishPlayback(playingIntroRef.current);
+  }, [activeFrames, frameIdx, finishPlayback]);
 
   useEffect(() => {
     if (sizeKey !== initialSizeRef.current) {
-      if (shimmerCenter !== undefined) {
-        finishShimmer(true);
+      initialSizeRef.current = sizeKey;
+      if (activeFrames) {
+        finishPlayback(true);
       } else {
-        hasPlayedRef.current = true;
+        introPlayedRef.current = true;
       }
     }
-  }, [sizeKey, shimmerCenter, finishShimmer]);
+  }, [sizeKey, activeFrames, finishPlayback]);
 
   useEffect(() => {
-    if (!shimmerEnabled && shimmerCenter !== undefined) {
-      finishShimmer(false);
+    if ((!introEnabled && playingIntroRef.current) || (!isTabActive && activeFrames)) {
+      finishPlayback(isTabActive);
     }
-  }, [shimmerEnabled, shimmerCenter, finishShimmer]);
+  }, [introEnabled, isTabActive, activeFrames, finishPlayback]);
 
   useInput(
     (input, key) => {
       if (key.ctrl && input === 'c') return;
-      finishShimmer(true);
+      finishPlayback(true);
     },
-    { isActive: shimmerCenter !== undefined }
+    { isActive: activeFrames !== null }
   );
+
+  const currentFrame = activeFrames
+    ? (activeFrames[Math.min(frameIdx, activeFrames.length - 1)] ?? undefined)
+    : undefined;
 
   const rows = useMemo(
     () =>
@@ -116,9 +158,10 @@ const AkshitBannerInner: React.FC<AkshitBannerProps> = ({
         truecolor,
         noColor,
         noGlow,
-        shimmerCenter,
+        frame: currentFrame,
+        activityGlowFactor,
       }),
-    [theme, tier, truecolor, noColor, noGlow, shimmerCenter]
+    [theme, tier, truecolor, noColor, noGlow, currentFrame, activityGlowFactor]
   );
 
   const boxWidth = tier === 'full' ? FULL_BANNER_WIDTH : STANDARD_BANNER_WIDTH;

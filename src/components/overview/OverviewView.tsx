@@ -1,7 +1,7 @@
 import process from 'node:process';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { selectBannerTier } from '../../banner.js';
+import { computeActivityGlowFactor, selectBannerTier } from '../../banner.js';
 import { safeOpenEmail, safeOpenUrl } from '../../remote.js';
 import { formatCalendarDayLabel } from '../../time.js';
 import type {
@@ -20,7 +20,7 @@ import { RepoIndex } from './RepoIndex.js';
 import { StatusLine } from './StatusLine.js';
 
 type OverviewFocusPane = 'heatmap' | 'repos';
-type AnimPhase = 'typewriter' | 'heatmap' | 'shimmer' | 'settled';
+type AnimPhase = 'intro' | 'heatmap' | 'settled';
 
 interface OverviewViewProps {
   profile: ProfileData;
@@ -88,7 +88,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     noAnim || Boolean(process.env.NO_COLOR) || !process.stdout.isTTY;
 
   const [animPhase, setAnimPhase] = useState<AnimPhase>(() =>
-    animDisabled || animAlreadyPlayed ? 'settled' : 'typewriter'
+    animDisabled || animAlreadyPlayed ? 'settled' : 'intro'
+  );
+  const [bannerIntroDone, setBannerIntroDone] = useState(
+    () => animDisabled || animAlreadyPlayed || bannerTier === 'wordmark'
   );
   const [typedChars, setTypedChars] = useState(() =>
     animDisabled || animAlreadyPlayed ? Number.MAX_SAFE_INTEGER : 0
@@ -96,6 +99,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [revealedWeeks, setRevealedWeeks] = useState(() =>
     animDisabled || animAlreadyPlayed ? Number.MAX_SAFE_INTEGER : 0
   );
+  const [telemetryPulseKey, setTelemetryPulseKey] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [heatmapCursor, setHeatmapCursor] = useState<{ weekOffset: number; day: number }>({
@@ -154,10 +158,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     }
   }, [statsStatus, actionNote]);
 
-  // Typewriter title animation (~0.8s)
+  // Neon power-on banner intro (~1.55s) + concurrent title typewriter (~0.8s)
   useEffect(() => {
-    if (animPhase !== 'typewriter') return;
+    if (animPhase !== 'intro') return;
     if (animDisabled || animAlreadyPlayed) {
+      setBannerIntroDone(true);
       setTypedChars(Number.MAX_SAFE_INTEGER);
       setRevealedWeeks(Number.MAX_SAFE_INTEGER);
       setAnimPhase('settled');
@@ -166,15 +171,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     }
 
     const totalLen = Array.from(fullTitle).length;
-    if (typedChars >= totalLen) {
+    const bannerReady = bannerIntroDone || bannerTier === 'wordmark';
+    if (typedChars >= totalLen && bannerReady) {
       if (visibleWeeks.length > 0) {
         setAnimPhase('heatmap');
       } else if (statsStatus !== 'loading') {
         setRevealedWeeks(Number.MAX_SAFE_INTEGER);
-        setAnimPhase('shimmer');
+        setAnimPhase('settled');
+        onAnimComplete?.();
       }
       return;
     }
+
+    if (typedChars >= totalLen) return;
 
     const stepSize = Math.max(1, Math.ceil(totalLen / 18));
     const timer = setInterval(() => {
@@ -193,6 +202,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     animPhase,
     animDisabled,
     animAlreadyPlayed,
+    bannerIntroDone,
+    bannerTier,
     fullTitle,
     typedChars,
     visibleWeeks.length,
@@ -200,7 +211,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     onAnimComplete,
   ]);
 
-  // Column-by-column heatmap fill animation (~1.0s) after typewriter finishes
+  // Column-by-column heatmap fill animation (~1.0s) after banner intro settles
   useEffect(() => {
     if (animPhase !== 'heatmap') return;
     const totalCols = visibleWeeks.length;
@@ -217,7 +228,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         const next = prev + 1;
         if (next >= totalCols) {
           clearInterval(timer);
-          setAnimPhase('shimmer');
+          setAnimPhase('settled');
+          onAnimComplete?.();
           return Number.MAX_SAFE_INTEGER;
         }
         return next;
@@ -226,6 +238,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
     return () => clearInterval(timer);
   }, [animPhase, animDisabled, visibleWeeks.length, onAnimComplete]);
+
+  // Pulse circuit traces once whenever fresh live stats hydrate or finish refreshing after settle.
+  const prevStatsStampRef = useRef<string | undefined>(
+    statsStatus === 'ready' && !statsIsSnapshot ? githubStats?.updatedAt : undefined
+  );
+  useEffect(() => {
+    const liveStamp = statsStatus === 'ready' && !statsIsSnapshot ? githubStats?.updatedAt : undefined;
+    if (liveStamp && liveStamp !== prevStatsStampRef.current && animPhase === 'settled' && !animDisabled) {
+      setTelemetryPulseKey((k) => k + 1);
+    }
+    if (liveStamp) {
+      prevStatsStampRef.current = liveStamp;
+    } else if (statsStatus === 'loading') {
+      prevStatsStampRef.current = undefined;
+    }
+  }, [statsStatus, statsIsSnapshot, githubStats?.updatedAt, animPhase, animDisabled]);
 
   // Refresh uptime once per minute after animations settle so Ink never blinks at 1Hz.
   useEffect(() => {
@@ -297,6 +325,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     (input, key) => {
       if (key.ctrl && input === 'c') return;
       if (animPhase !== 'settled') {
+        setBannerIntroDone(true);
         setTypedChars(Number.MAX_SAFE_INTEGER);
         setRevealedWeeks(Number.MAX_SAFE_INTEGER);
         setAnimPhase('settled');
@@ -562,10 +591,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     activeCursorText = `${dateLabel} · ${count} ${noun}`;
   }
 
-  const handleShimmerComplete = useCallback(() => {
-    setAnimPhase('settled');
-    onAnimComplete?.();
-  }, [onAnimComplete]);
+  const activityGlowFactor = useMemo(
+    () => computeActivityGlowFactor(githubStats?.calendar?.weeks),
+    [githubStats?.calendar?.weeks]
+  );
+
+  const handleBannerIntroComplete = useCallback(() => {
+    setBannerIntroDone(true);
+  }, []);
 
   return (
     <Box flexDirection="column" flexGrow={1} justifyContent="space-between">
@@ -585,8 +618,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         specsExpanded={specsExpanded}
         actionNote={actionNote}
         noGlow={noGlow}
-        shimmerEnabled={!animDisabled && !animAlreadyPlayed && isTabActive && animPhase === 'shimmer'}
-        onShimmerComplete={handleShimmerComplete}
+        noAnim={animDisabled}
+        isTabActive={isTabActive}
+        bannerIntroEnabled={!animDisabled && !animAlreadyPlayed && isTabActive && animPhase === 'intro'}
+        onBannerIntroComplete={handleBannerIntroComplete}
+        activityGlowFactor={activityGlowFactor}
+        telemetryPulseKey={telemetryPulseKey}
         sizeKey={`${cols}x${rows}`}
       />
 

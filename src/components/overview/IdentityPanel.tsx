@@ -30,8 +30,12 @@ interface IdentityPanelProps {
   specsExpanded?: boolean;
   actionNote?: string;
   noGlow?: boolean;
-  shimmerEnabled?: boolean;
-  onShimmerComplete?: () => void;
+  noAnim?: boolean;
+  isTabActive?: boolean;
+  bannerIntroEnabled?: boolean;
+  onBannerIntroComplete?: () => void;
+  activityGlowFactor?: number;
+  telemetryPulseKey?: number;
   sizeKey?: string;
 }
 
@@ -94,8 +98,12 @@ export const IdentityPanel: React.FC<IdentityPanelProps> = ({
   specsExpanded = false,
   actionNote = '',
   noGlow = false,
-  shimmerEnabled = false,
-  onShimmerComplete,
+  noAnim = false,
+  isTabActive = true,
+  bannerIntroEnabled = false,
+  onBannerIntroComplete,
+  activityGlowFactor = 1,
+  telemetryPulseKey = 0,
   sizeKey = '',
 }) => {
   const uptimeText = formatGitHubUptime(createdAt, nowMs, !compactMode, false);
@@ -184,8 +192,12 @@ export const IdentityPanel: React.FC<IdentityPanelProps> = ({
             theme={theme}
             tier={activeTier}
             noGlow={noGlow}
-            shimmerEnabled={shimmerEnabled}
-            onShimmerComplete={onShimmerComplete}
+            noAnim={noAnim}
+            isTabActive={isTabActive}
+            introEnabled={bannerIntroEnabled}
+            onIntroComplete={onBannerIntroComplete}
+            activityGlowFactor={activityGlowFactor}
+            telemetryPulseKey={telemetryPulseKey}
             sizeKey={sizeKey}
           />
           <Box flexGrow={1} width={rightWidth} flexDirection="column">
@@ -236,8 +248,12 @@ export const IdentityPanel: React.FC<IdentityPanelProps> = ({
         theme={theme}
         tier={activeTier}
         noGlow={noGlow}
-        shimmerEnabled={shimmerEnabled}
-        onShimmerComplete={onShimmerComplete}
+        noAnim={noAnim}
+        isTabActive={isTabActive}
+        introEnabled={bannerIntroEnabled}
+        onIntroComplete={onBannerIntroComplete}
+        activityGlowFactor={activityGlowFactor}
+        telemetryPulseKey={telemetryPulseKey}
         sizeKey={sizeKey}
       />
 

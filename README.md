@@ -31,7 +31,7 @@ npx @zen-folio/akshit
 | `←`/`→`/`↑`/`↓` (in `Home`) | Move contribution heatmap cursor (`Tab` switches between heatmap and Build Index) |
 | `Enter` / `o` (in `Home` Build Index) | Jump to matching project details (`Enter`) or open GitHub repository (`o`) |
 | `r` (in `Home`) | Refresh GitHub telemetry snapshot (bypass 5-minute session cache) |
-| `i` (in `Home` at `80×22`) | Toggle compact spec details on small terminals |
+| `i` (on `Home` compact view) | Toggle compact spec details on small terminals |
 | `↑`/`↓`, `j`/`k` (in `Skills`) | Highlight a skill and update the live Inspector; press `1`/`2`/`3` (or `Enter` for single-project skills) to jump into `[3] Projects` |
 | `↑`/`↓`, `j`/`k` (in `Projects`) | Browse projects (`DropThing`, `GitHub Profile APIs`, `IP Map Counter`) |
 | `Enter` / `o` (in `Projects`) | Open selected project GitHub repository |
@@ -71,11 +71,16 @@ On launch, the CLI completes its fixed `~1.2s` boot without blocking on the netw
 
 ## Network & Privacy
 
-- **Remote hosts contacted automatically:** only `raw.githubusercontent.com` and (on failure/timeout) `cdn.jsdelivr.net`, via read-only `HTTPS GET` requests (`redirect: 'error'`, redirects blocked). Zero calls are made to `api.github.com` from the visitor CLI.
+- **Remote hosts contacted automatically:** only `raw.githubusercontent.com` and (on failure, timeout, or the `450ms` hedge) `cdn.jsdelivr.net`, via read-only `HTTPS GET` requests (`redirect: 'error'`, redirects blocked). Zero calls are made to `api.github.com` from the visitor CLI.
 - **Visitor panel (`visitor@localhost`):** computed 100% locally from `process.platform`, `process.arch`, `process.version`, terminal `columns × rows`, and the selected app theme ID. It **never** reads `os.hostname()`, `os.userInfo()`, `os.homedir()`, or environment variables, and sends **nothing** over the network.
 - **No analytics or auth tokens:** the CLI sends no telemetry, cookies, analytics, or GitHub API tokens. As with any HTTPS request, your IP address is visible to the responding server (`GitHub Raw` or `jsDelivr / Cloudflare`).
-- **CDN freshness trade-off:** `cdn.jsdelivr.net` caches branch assets for up to ~12 hours; `raw.githubusercontent.com` is always tried first to avoid serving stale cached copies when `raw` is reachable.
-- **Interactive browser links only on keypress:** external links (`github.com`, `linkedin.com`, `leetcode.com`, `dropthing.cv`, `drive.google.com`, `*.vercel.app`) are never fetched in the background and only open in your default browser when you explicitly press `Enter`, `o`, `l`, or `f`.
+- **CDN freshness trade-off:** `cdn.jsdelivr.net` caches branch assets for up to ~12 hours; `raw.githubusercontent.com` is always tried first (and given a `1.5s` upgrade grace window even after a mirror reply) to avoid serving stale cached copies when `raw` is reachable.
+- **Interactive browser links only on keypress:** external links (`github.com`, `linkedin.com`, `leetcode.com`, `dropthing.cv`, `drive.google.com`, `*.vercel.app`) are never fetched in the background and only open in your default browser when you explicitly press `g`, `l`, `c`, `m`, `Enter`, `o`, or `f`.
+
+## Requirements
+
+- **Node.js `>= 18.0.0`** (verified on Node 18, 20, 22, and 26).
+- Interactive TTY terminal (Windows Terminal, PowerShell, bash, or zsh).
 
 ## Tools & Stack
 
@@ -122,7 +127,7 @@ npm pack --dry-run
 ## Publishing Checklist
 
 1. Enable 2FA on the npm account with publish access to `@zen-folio`.
-2. Verify `npm run fetch:snapshot`, `npm run verify:release`, and `npm pack --dry-run` (tarball should contain only `LICENSE`, `README.md`, `dist/cli.js`, and `package.json`; `prepublishOnly` runs the snapshot fetch and release gate automatically).
+2. Verify `npm run fetch:snapshot`, `npm run typecheck`, `npm run build`, `npm run verify:release`, and `npm pack --dry-run` (tarball should contain only `LICENSE`, `README.md`, `dist/cli.js`, and `package.json`; `prepublishOnly` runs those steps in order automatically).
 3. Log in and publish publicly:
 
 ```bash
@@ -135,3 +140,7 @@ npm publish --access public
 ## Credits
 
 - Default Cyber-Zen color inspiration: [Catppuccin Mocha](https://catppuccin.com/) palette.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

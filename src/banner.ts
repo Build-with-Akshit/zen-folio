@@ -45,8 +45,43 @@ export interface BannerPalette {
   glowMax: number;
   trace: Rgb;
   traceDim: Rgb;
+  traceHot: Rgb;
+  dimCore: Rgb;
+  dimRim: Rgb;
   hasTraces: boolean;
 }
+
+export interface BannerFrameState {
+  /** 0..1 progress drawing top (left->right) and bottom (right->left) circuit traces. */
+  traceReveal: number;
+  /** Normalized 0..1 position of energized packet racing along top trace. */
+  topPulsePos?: number;
+  /** Normalized 0..1 position of energized packet racing along bottom trace. */
+  bottomPulsePos?: number;
+  /** Per-letter brightness (A, K, S, H, I, T), each 0..1. */
+  letterBright: readonly [number, number, number, number, number, number];
+  /** Column center of sweep shimmer highlight wave across AKSHIT. */
+  shimmerCenter?: number;
+  /** Multiplier applied to halo glow strength (0..1.35). */
+  glowScale: number;
+}
+
+export const LETTER_COLUMN_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0, 7],   // A
+  [8, 15],  // K
+  [16, 23], // S
+  [24, 31], // H
+  [32, 34], // I
+  [35, 43], // T
+];
+
+const FLICKER_CURVE = [0.06, 0.92, 0.14, 0.84, 0.08, 1.0, 0.72, 1.0] as const;
+
+export const SETTLED_BANNER_FRAME: BannerFrameState = {
+  traceReveal: 1,
+  letterBright: [1, 1, 1, 1, 1, 1],
+  glowScale: 1,
+};
 
 export interface BannerBudgetInput {
   viewportWidth: number;
@@ -173,32 +208,39 @@ export function resolveBannerPalette(theme: Theme, baseBg: Rgb = DEFAULT_BG_DARK
   const navBgRgb = parseColorToken(theme.navBg, [49, 50, 68]);
 
   if (theme.id === 'matrix') {
-    const trace = lerpRgb(secondaryRgb, accentRgb, 0.35);
+    const trace: Rgb = [165, 255, 185];
     return {
       from: lerpRgb(secondaryRgb, accentRgb, 0.35),
       to: primaryRgb,
       rim: lerpRgb(navBgRgb, primaryRgb, 0.42),
-      highlight: [215, 255, 220],
+      highlight: [220, 255, 228],
       glow: secondaryRgb,
       glowMax: 0.15,
       trace,
-      traceDim: lerpRgb(trace, baseBg, 0.45),
-      hasTraces: false,
+      traceDim: [20, 128, 50],
+      traceHot: [236, 255, 240],
+      dimCore: [18, 44, 24],
+      dimRim: [12, 30, 16],
+      hasTraces: true,
     };
   }
 
   if (theme.id === 'breach') {
-    // Keep Breach saturated scarlet-crimson (never blend white into red, which turns pink).
+    // Keep Breach saturated scarlet-crimson core, razor-sharp crimson/amber traces, and zero muddy bg halo.
+    const trace: Rgb = [245, 158, 11];
     return {
       from: lerpRgb(primaryRgb, [255, 64, 72], 0.45),
       to: primaryRgb,
       rim: lerpRgb(navBgRgb, primaryRgb, 0.35),
-      highlight: lerpRgb(primaryRgb, [255, 108, 88], 0.5),
+      highlight: lerpRgb(primaryRgb, [255, 118, 92], 0.52),
       glow: primaryRgb,
       glowMax: 0,
-      trace: accentRgb,
-      traceDim: lerpRgb(accentRgb, baseBg, 0.45),
-      hasTraces: false,
+      trace,
+      traceDim: [148, 28, 36],
+      traceHot: [254, 215, 170],
+      dimCore: [52, 18, 22],
+      dimRim: [34, 12, 16],
+      hasTraces: true,
     };
   }
 
@@ -212,8 +254,118 @@ export function resolveBannerPalette(theme: Theme, baseBg: Rgb = DEFAULT_BG_DARK
     glowMax: 0.2,
     trace: accentRgb,
     traceDim: lerpRgb(accentRgb, baseBg, 0.45),
+    traceHot: [224, 252, 255],
+    dimCore: [30, 44, 50],
+    dimRim: [20, 30, 36],
     hasTraces: true,
   };
+}
+
+function getLetterIndex(artCol: number): number {
+  for (let i = 0; i < LETTER_COLUMN_RANGES.length; i++) {
+    const range = LETTER_COLUMN_RANGES[i]!;
+    if (artCol >= range[0] && artCol <= range[1]) return i;
+  }
+  return -1;
+}
+
+/**
+ * Full neon power-on sequence: opposing circuit trace draw -> A K S H I T tube flicker -> sweep + dual trace pulse.
+ */
+export function buildBannerIntroFrames(tier: 'standard' | 'full'): BannerFrameState[] {
+  const frames: BannerFrameState[] = [];
+  const offLetters: readonly [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
+  const fullLetters: readonly [number, number, number, number, number, number] = [1, 1, 1, 1, 1, 1];
+
+  // Stage 1: Circuit traces draw from opposite corners with hot traveling sparks (8 frames).
+  for (let i = 1; i <= 8; i++) {
+    const reveal = i / 8;
+    frames.push({
+      traceReveal: reveal,
+      topPulsePos: reveal,
+      bottomPulsePos: 1 - reveal,
+      letterBright: offLetters,
+      glowScale: 0,
+    });
+  }
+
+  // Stage 2: Neon tube sequential flicker ignition across A K S H I T (18 frames).
+  const stagger = 2;
+  const totalFlick = stagger * (LETTER_COLUMN_RANGES.length - 1) + FLICKER_CURVE.length;
+  for (let f = 0; f < totalFlick; f++) {
+    const bright = LETTER_COLUMN_RANGES.map((_, li) => {
+      const local = f - li * stagger;
+      if (local < 0) return 0;
+      if (local >= FLICKER_CURVE.length) return 1;
+      return FLICKER_CURVE[local]!;
+    }) as [number, number, number, number, number, number];
+    const litAvg = bright.reduce((sum, v) => sum + v, 0) / LETTER_COLUMN_RANGES.length;
+    frames.push({
+      traceReveal: 1,
+      letterBright: bright,
+      glowScale: litAvg,
+    });
+  }
+
+  // Stage 3: High-voltage sweep across AKSHIT + opposing trace packet echoes (8 frames).
+  const totalWidth = tier === 'full' ? FULL_BANNER_WIDTH : STANDARD_BANNER_WIDTH;
+  const surgeGlows = [1.14, 1.26, 1.3, 1.24, 1.16, 1.09, 1.04, 1.0];
+  for (let i = 0; i < surgeGlows.length; i++) {
+    const progress = i / (surgeGlows.length - 1);
+    frames.push({
+      traceReveal: 1,
+      topPulsePos: progress,
+      bottomPulsePos: 1 - progress,
+      letterBright: fullLetters,
+      shimmerCenter: Math.round(-4 + progress * (totalWidth + 10)),
+      glowScale: surgeGlows[i]!,
+    });
+  }
+
+  return frames;
+}
+
+/**
+ * Compact power-surge + dual trace packet sequence for theme switches and telemetry refresh.
+ */
+export function buildBannerPulseFrames(tier: 'standard' | 'full', withSoftFlicker: boolean): BannerFrameState[] {
+  const frames: BannerFrameState[] = [];
+  const totalWidth = tier === 'full' ? FULL_BANNER_WIDTH : STANDARD_BANNER_WIDTH;
+  const steps = withSoftFlicker ? 14 : 9;
+
+  for (let i = 0; i < steps; i++) {
+    const t = i / (steps - 1);
+    let letterBright: readonly [number, number, number, number, number, number] = [1, 1, 1, 1, 1, 1];
+    if (withSoftFlicker && i < 6) {
+      letterBright = LETTER_COLUMN_RANGES.map((_, li) => {
+        if (i === li) return 0.35;
+        if (i > li) return 1;
+        return 0.72;
+      }) as [number, number, number, number, number, number];
+    }
+    frames.push({
+      traceReveal: 1,
+      topPulsePos: t,
+      bottomPulsePos: 1 - t,
+      letterBright,
+      shimmerCenter: Math.round(-4 + t * (totalWidth + 10)),
+      glowScale: 1 + 0.24 * Math.sin(Math.PI * t),
+    });
+  }
+
+  return frames;
+}
+
+/**
+ * Scale steady-state halo glow strength gently based on recent 7-day vs peak weekly contributions.
+ */
+export function computeActivityGlowFactor(weeks?: ReadonlyArray<{ days: readonly number[] }>): number {
+  if (!weeks || weeks.length === 0) return 1;
+  const totals = weeks.map((w) => w.days.reduce((sum, n) => sum + n, 0));
+  const peak = Math.max(1, ...totals);
+  const latest = totals[totals.length - 1] ?? 0;
+  const ratio = clamp01(latest / peak);
+  return 0.75 + 0.38 * ratio;
 }
 
 function getArtChar(r: number, c: number, padX: number, padY: number): string {
@@ -248,13 +400,25 @@ function buildTraceRow(width: number, seed: number, top: boolean): string {
   return line.slice(0, width - 1) + (top ? '╮' : '╯');
 }
 
-function computeHaloMatrix(rows: number, cols: number, padX: number, padY: number): number[][] {
+function computeHaloMatrix(
+  rows: number,
+  cols: number,
+  padX: number,
+  padY: number,
+  letterBright?: readonly [number, number, number, number, number, number]
+): number[][] {
   const intensity = Array.from({ length: rows }, () => new Array<number>(cols).fill(0));
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const kind = classifyCell(getArtChar(r, c, padX, padY));
-      const weight = kind === 'core' ? 1 : kind === 'rim' ? 0.55 : 0;
-      if (weight === 0) continue;
+      const ch = getArtChar(r, c, padX, padY);
+      const kind = classifyCell(ch);
+      if (kind === 'empty') continue;
+
+      const li = getLetterIndex(c - padX);
+      const bright = letterBright && li >= 0 ? letterBright[li]! : 1;
+      if (bright <= 0.01) continue;
+
+      const weight = (kind === 'core' ? 1 : 0.55) * bright;
 
       for (let dr = -2; dr <= 2; dr++) {
         for (let dc = -4; dc <= 4; dc++) {
@@ -278,6 +442,8 @@ export interface RenderBannerOptions {
   noColor: boolean;
   noGlow: boolean;
   shimmerCenter?: number;
+  frame?: BannerFrameState;
+  activityGlowFactor?: number;
   termProgram?: string;
 }
 
@@ -285,7 +451,16 @@ export interface RenderBannerOptions {
  * Build merged styled span rows for AKSHIT_ASCII using Ink hex/theme tokens (no raw ANSI).
  */
 export function buildBannerRows(opts: RenderBannerOptions): BannerSpan[][] {
-  const { theme, tier, truecolor, noColor, noGlow, shimmerCenter } = opts;
+  const {
+    theme,
+    tier,
+    truecolor,
+    noColor,
+    noGlow,
+    shimmerCenter,
+    frame,
+    activityGlowFactor = 1,
+  } = opts;
   const flatMode = noColor || !truecolor;
 
   if (flatMode) {
@@ -303,6 +478,9 @@ export function buildBannerRows(opts: RenderBannerOptions): BannerSpan[][] {
   const baseBg = isVscode ? VSCODE_BG_DARK : DEFAULT_BG_DARK;
   const palette = resolveBannerPalette(theme, baseBg);
 
+  const activeFrame = frame ?? SETTLED_BANNER_FRAME;
+  const effectiveShimmer = activeFrame.shimmerCenter ?? shimmerCenter;
+
   const allowGlow = tier === 'full' && !noGlow && palette.glowMax > 0;
   const allowTraces = tier === 'full' && palette.hasTraces;
   const includePadding = tier === 'full' && (allowGlow || allowTraces);
@@ -312,28 +490,42 @@ export function buildBannerRows(opts: RenderBannerOptions): BannerSpan[][] {
   const rows = STANDARD_BANNER_HEIGHT + padY * 2;
   const cols = STANDARD_BANNER_WIDTH + padX * 2;
 
-  const haloIntensity = allowGlow ? computeHaloMatrix(rows, cols, padX, padY) : null;
+  const haloIntensity = allowGlow
+    ? computeHaloMatrix(rows, cols, padX, padY, activeFrame.letterBright)
+    : null;
   const topTrace = allowTraces ? buildTraceRow(cols, 11, true) : null;
   const bottomTrace = allowTraces ? buildTraceRow(cols, 29, false) : null;
+
+  const effectiveGlowMax = palette.glowMax * activityGlowFactor * activeFrame.glowScale;
 
   const output: BannerSpan[][] = [];
 
   for (let r = 0; r < rows; r++) {
     const rowSpans: BannerSpan[] = [];
-    const traceRow =
-      allowTraces && r === 0
-        ? topTrace
-        : allowTraces && r === rows - 1
-          ? bottomTrace
-          : null;
+    const isTopTrace = allowTraces && r === 0;
+    const isBottomTrace = allowTraces && r === rows - 1;
+    const traceRow = isTopTrace ? topTrace : isBottomTrace ? bottomTrace : null;
+    const tracePulsePos = isTopTrace
+      ? activeFrame.topPulsePos
+      : isBottomTrace
+        ? activeFrame.bottomPulsePos
+        : undefined;
 
     for (let c = 0; c < cols; c++) {
+      const pulseStrength =
+        tracePulsePos !== undefined
+          ? clamp01(1 - Math.abs(c / Math.max(1, cols - 1) - tracePulsePos) * 7.5)
+          : 0;
+
       let bgHex: string | undefined;
-      if (haloIntensity) {
-        const raw = clamp01((haloIntensity[r]?.[c] ?? 0) * 0.24);
-        const norm = clamp01((raw - HALO_CUTOFF) / (1 - HALO_CUTOFF));
+      if (haloIntensity || (allowGlow && traceRow && pulseStrength > 0.15)) {
+        const baseRaw = haloIntensity ? clamp01((haloIntensity[r]?.[c] ?? 0) * 0.24) : 0;
+        const norm = clamp01((baseRaw - HALO_CUTOFF) / (1 - HALO_CUTOFF));
         // Smooth fade-to-zero curve keeps 1-2 cell aura visible while dropping outer corners.
-        const alpha = Math.pow(norm, 0.85) * palette.glowMax;
+        let alpha = Math.pow(norm, 0.85) * effectiveGlowMax;
+        if (traceRow && pulseStrength > 0.15) {
+          alpha = Math.min(palette.glowMax * 1.15, alpha + 0.1 * pulseStrength);
+        }
         if (alpha >= HALO_MIN_VISIBLE) {
           const quantizedAlpha = Math.round(alpha * 40) / 40;
           bgHex = toHex(lerpRgb(baseBg, palette.glow, quantizedAlpha));
@@ -341,10 +533,32 @@ export function buildBannerRows(opts: RenderBannerOptions): BannerSpan[][] {
       }
 
       if (traceRow) {
+        const revealed = isTopTrace
+          ? c <= Math.floor((cols - 1) * activeFrame.traceReveal)
+          : c >= Math.ceil((cols - 1) * (1 - activeFrame.traceReveal));
+
+        if (!revealed) {
+          pushMergedSpan(rowSpans, { text: ' ', bg: bgHex });
+          continue;
+        }
+
         const ch = traceRow[c] ?? ' ';
         const isWire = '─╭╮╰╯'.includes(ch);
-        const fgHex = ch === ' ' ? undefined : toHex(isWire ? palette.traceDim : palette.trace);
-        pushMergedSpan(rowSpans, { text: ch, fg: fgHex, bg: bgHex, bold: false });
+        const isTerminalNode = ch === '○' || ch === '•';
+        let traceColor = isWire
+          ? palette.traceDim
+          : isTerminalNode
+            ? palette.trace
+            : lerpRgb(palette.traceDim, palette.trace, 0.72);
+        if (pulseStrength > 0.06) {
+          traceColor = lerpRgb(traceColor, palette.traceHot, pulseStrength);
+        }
+        pushMergedSpan(rowSpans, {
+          text: ch,
+          fg: ch === ' ' ? undefined : toHex(traceColor),
+          bg: bgHex,
+          bold: pulseStrength > 0.45,
+        });
         continue;
       }
 
@@ -355,6 +569,9 @@ export function buildBannerRows(opts: RenderBannerOptions): BannerSpan[][] {
         continue;
       }
 
+      const li = getLetterIndex(c - padX);
+      const letterBright = li >= 0 ? activeFrame.letterBright[li]! : 1;
+
       const rawT =
         clamp01((c - padX) / STANDARD_BANNER_WIDTH) * 0.75 +
         clamp01((r - padY) / STANDARD_BANNER_HEIGHT) * 0.25;
@@ -363,16 +580,18 @@ export function buildBannerRows(opts: RenderBannerOptions): BannerSpan[][] {
       let rgb: Rgb;
       if (kind === 'core') {
         const verticalGlow = 0.26 * (1 - clamp01((r - padY) / (STANDARD_BANNER_HEIGHT - 1)));
-        rgb = lerpRgb(lerpRgb(palette.from, palette.to, quantizedT), palette.highlight, verticalGlow);
+        const litRgb = lerpRgb(lerpRgb(palette.from, palette.to, quantizedT), palette.highlight, verticalGlow);
+        rgb = letterBright < 1 ? lerpRgb(palette.dimCore, litRgb, letterBright) : litRgb;
       } else {
-        rgb = lerpRgb(palette.rim, palette.to, quantizedT * 0.35);
+        const litRim = lerpRgb(palette.rim, palette.to, quantizedT * 0.35);
+        rgb = letterBright < 1 ? lerpRgb(palette.dimRim, litRim, letterBright) : litRim;
       }
 
-      if (shimmerCenter !== undefined) {
-        const rawBoost = clamp01(1 - Math.abs(c - shimmerCenter) / 6);
+      if (effectiveShimmer !== undefined) {
+        const rawBoost = clamp01(1 - Math.abs(c - effectiveShimmer) / 6);
         const boost = Math.round(rawBoost * 8) / 8;
         if (boost > 0.04) {
-          rgb = lerpRgb(rgb, WHITE, 0.72 * boost);
+          rgb = lerpRgb(rgb, theme.id === 'breach' ? palette.traceHot : WHITE, 0.72 * boost * Math.max(0.25, letterBright));
         }
       }
 
@@ -380,7 +599,7 @@ export function buildBannerRows(opts: RenderBannerOptions): BannerSpan[][] {
         text: ch,
         fg: toHex(rgb),
         bg: bgHex,
-        bold: kind === 'core',
+        bold: kind === 'core' && letterBright > 0.35,
       });
     }
 
