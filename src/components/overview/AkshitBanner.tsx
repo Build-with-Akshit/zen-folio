@@ -43,7 +43,16 @@ const AkshitBannerInner: React.FC<AkshitBannerProps> = ({
   const { stdout } = useStdout();
   const noColor = Boolean(process.env.NO_COLOR);
   const truecolor = supportsTruecolor(stdout);
-  const animEligible = !noAnim && truecolor && !noColor && isTabActive;
+  const colorDepth =
+    typeof (stdout as { getColorDepth?: () => number } | undefined)?.getColorDepth === 'function'
+      ? (stdout as { getColorDepth: () => number }).getColorDepth()
+      : truecolor
+        ? 24
+        : 1;
+  // Support 256-color SSH/Termux terminals with full traces + neon intro (halo bg disabled unless truecolor).
+  const richColor = !noColor && (truecolor || colorDepth >= 8);
+  const effectiveNoGlow = noGlow || !truecolor;
+  const animEligible = !noAnim && richColor && isTabActive;
 
   const initialSizeRef = useRef(sizeKey);
   const introPlayedRef = useRef(!introEnabled);
@@ -155,17 +164,17 @@ const AkshitBannerInner: React.FC<AkshitBannerProps> = ({
       buildBannerRows({
         theme,
         tier,
-        truecolor,
+        truecolor: richColor,
         noColor,
-        noGlow,
+        noGlow: effectiveNoGlow,
         frame: currentFrame,
         activityGlowFactor,
       }),
-    [theme, tier, truecolor, noColor, noGlow, currentFrame, activityGlowFactor]
+    [theme, tier, richColor, noColor, effectiveNoGlow, currentFrame, activityGlowFactor]
   );
 
   const boxWidth = tier === 'full' ? FULL_BANNER_WIDTH : STANDARD_BANNER_WIDTH;
-  const minHeight = tier === 'full' && truecolor && !noColor ? FULL_BANNER_HEIGHT : undefined;
+  const minHeight = tier === 'full' && richColor && !noColor ? FULL_BANNER_HEIGHT : undefined;
 
   return (
     <Box

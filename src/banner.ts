@@ -466,7 +466,7 @@ export function buildBannerRows(opts: RenderBannerOptions): BannerSpan[][] {
   if (flatMode) {
     return AKSHIT_ASCII.map((line) => [
       {
-        text: line,
+        text: line.padEnd(STANDARD_BANNER_WIDTH, ' '),
         fg: noColor ? undefined : theme.primary,
         bold: !noColor,
       },
